@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 9;
+const APP_BUILD = 10;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -324,9 +324,9 @@ async function runOcr(input) {
 }
 
 // ---------- Записи ----------
-function entryForm(type, e) {
+function entryForm(type, e, pre) {
   const isNew = !e;
-  e = e || {};
+  e = e || pre || {};
   const date = e.date || today();
   const odoPh = odoNow() ? `сейчас ${fmtNum(U.d(odoNow()))}` : '';
   const c = car();
@@ -413,12 +413,13 @@ function entryForm(type, e) {
       }
       if (o.odo != null && o.odo < odoNow() - 100000) toast('Проверьте пробег: он сильно меньше текущего');
       await save('entries', o);
+      if (pre && pre.gps) GpsTrip.clear();
       const pv = isFill && o.full && o.odo ? Calc.fillPreview(carEntries(), fillOpts(type, o.fuelKind), o.odo, type === 'charge' ? o.kwh : o.liters, true, o.id) : null;
       toast(pv && pv.per != null ? `Сохранено. Пройдено ${km(pv.km)}, расход ${type === 'charge' ? consE(pv.per) : cons(pv.per)}` : 'Сохранено');
     },
     onDelete: isNew ? null : () => remove('entries', e.id),
   });
-  if (type === 'trip') bindTrip(isNew);
+  if (type === 'trip') bindTrip(isNew && !pre);
   if (isFill) bindFill(type, e);
 }
 
@@ -500,17 +501,54 @@ function entryLine(e, pf) {
     <span class="amt">${e.type === 'trip' ? '' : money(e.amount)}</span></button>`;
 }
 
+// ---------- Поездка по GPS ----------
+const fmtDur = ms => { const m = Math.floor(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : `${m} мин`; };
+function gpsBody(t, err) {
+  if (!t) return `<p>Положите телефон в держатель и нажмите «Начать». Программа сама посчитает километры, а по скорости поделит их на город и трассу (быстрее ${GpsTrip.HW_KMH} км/ч считается трассой).</p>
+    <div class="hint">Пока идёт запись, программа должна быть открыта, экран не гаснет сам. Браузер не даёт записывать GPS при выключенном экране.</div>`;
+  const tot = t.city + t.hw;
+  return `<div class="kpi" style="padding:0"><div class="l">Пройдено</div><div class="v">${km(tot)}</div></div>
+    <div class="row muted" style="margin:6px 0"><span class="grow">🏙️ город ${km(t.city)}</span><span>🛣️ трасса ${km(t.hw)}</span></div>
+    <div class="muted">В пути ${fmtDur(Date.now() - t.startedAt)}${GpsTrip.running() ? ' · 🟢 запись идёт' : ' · ⏸ на паузе'}</div>
+    ${t.gapSec > 60 ? `<div class="hint">Сигнал пропадал или экран гас примерно ${Math.round(t.gapSec / 60)} мин. Этот кусок посчитан по прямой, проверьте одометр в конце.</div>` : ''}
+    ${err ? `<div class="hint" style="color:#dc2626">${err.code === 1 ? 'Нет доступа к местоположению. Разрешите его в настройках браузера для этого сайта.' : 'GPS пока не ловит, подождите на открытом месте.'}</div>` : ''}`;
+}
+function gpsSheet() {
+  if (!navigator.geolocation) return toast('Этот телефон не даёт доступ к GPS');
+  const t = GpsTrip.load();
+  openSheet(`<h3>📍 Поездка по GPS</h3><div id="gpsBody">${gpsBody(t)}</div>
+    ${!t ? '<button class="btn block" data-act="gps-start">▶️ Начать</button>'
+      : `${GpsTrip.running() ? '<button class="btn secondary block" data-act="gps-pause">⏸ Пауза</button>' : '<button class="btn secondary block" data-act="gps-start">▶️ Продолжить</button>'}
+      <button class="btn block" data-act="gps-finish">🏁 Закончить поездку</button>
+      <button class="btn danger block" data-act="gps-cancel">Удалить поездку</button>`}
+    <button class="btn secondary block" data-act="gps-hide">Свернуть</button>`);
+}
+function gpsUpdate(t, err) {
+  const b = $('#gpsBody'); if (b) b.innerHTML = gpsBody(t, err);
+  const hb = $('#gpsHome'); if (hb && t) hb.textContent = `${km(t.city + t.hw)} · ${fmtDur(Date.now() - t.startedAt)}`;
+}
+function gpsFinish() {
+  const t = GpsTrip.load(); GpsTrip.stop();
+  if (!t) return closeSheet();
+  const dist = rnd(t.city + t.hw, 1);
+  if (dist < 0.1) { GpsTrip.clear(); closeSheet(); render(); return toast('Поездка слишком короткая, не сохранена'); }
+  const start = odoNow() || 0;
+  entryForm('trip', null, { gps: true, date: Calc.toISO(new Date(t.startedAt)), startOdo: start, odo: rnd(start + dist, 0), cityKm: rnd(t.city, 1), hwKm: rnd(t.hw, 1), cityPct: Math.round(t.city / dist * 100), note: 'Записано по GPS' });
+  toast('Проверьте одометр в конце и сохраните');
+}
+
 function addMenu() {
   const c = car();
   if (!c) return carForm();
   const items = [];
-  items.push(['trip', '🧭', 'Поездка']);
+  items.push(['trip', '🧭', 'Поездка (вписать пробег)']);
   if (hasLiquid(c)) items.push(['fuel', '⛽', 'Заправка']);
   if (canCharge(c)) items.push(['charge', '🔌', 'Зарядка']);
   items.push(['expense', '💳', 'Расход'], ['service', '🛠️', 'ТО'], ['repair', '🔧', 'Ремонт']);
   openSheet(`<h3>Что добавить?</h3>
     ${items.map(([t, i, n]) =>
       `<button class="list-item" data-act="new-entry" data-type="${t}"><span class="ico">${i}</span><span class="grow t">${n}</span></button>`).join('')}
+    <button class="list-item" data-act="gps-open"><span class="ico">📍</span><span class="grow t">Поездка по GPS<div class="muted" style="font-size:12px">километры, город и трасса посчитаются сами</div></span></button>
     <button class="list-item" data-act="odo"><span class="ico">🔢</span><span class="grow t">Обновить пробег</span></button>
     <button class="list-item" data-act="new-reminder"><span class="ico">🔔</span><span class="grow t">Напоминание</span></button>
     <button class="list-item" data-act="new-doc"><span class="ico">📄</span><span class="grow t">Документ</span></button>
@@ -940,6 +978,8 @@ function viewHome() {
   const rem = allReminderRows().filter(x => x.st.status === 'over' || x.st.status === 'soon').slice(0, 5);
   const last = [...es].sort((a, b) => b.date.localeCompare(a.date) || (b.odo || 0) - (a.odo || 0)).slice(0, 5);
   let html = '';
+  const gt = GpsTrip.load();
+  if (gt) html += `<button class="card list-item" data-act="gps-open" style="width:100%"><span class="ico">📍</span><span class="grow t">${GpsTrip.running() ? '🟢 Идёт поездка по GPS' : '⏸ Поездка по GPS не закончена'}<div class="muted" id="gpsHome">${km(gt.city + gt.hw)} · ${fmtDur(Date.now() - gt.startedAt)}</div></span></button>`;
   const lb = S.settings.lastBackup;
   const daysSince = lb ? Math.round((new Date(today()) - new Date(lb)) / 86400000) : null;
   if (driveDue()) {
@@ -1131,6 +1171,12 @@ document.addEventListener('click', async ev => {
     case 'new-entry': return entryForm(el.dataset.type);
     case 'edit-entry': { const e = S.entries.find(x => x.id === id); return e && entryForm(e.type, e); }
     case 'odo': return car() && odoForm();
+    case 'gps-open': return gpsSheet();
+    case 'gps-start': GpsTrip.start(gpsUpdate); return gpsSheet();
+    case 'gps-pause': GpsTrip.stop(); return gpsSheet();
+    case 'gps-finish': return gpsFinish();
+    case 'gps-hide': closeSheet(); return render();
+    case 'gps-cancel': GpsTrip.clear(); closeSheet(); toast('Поездка удалена'); return render();
     case 'new-reminder': return reminderForm();
     case 'edit-reminder': return reminderForm(S.reminders.find(x => x.id === id));
     case 'templates': return templatesForm();
