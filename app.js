@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 5;
+const APP_BUILD = 6;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -32,7 +32,7 @@ const CURRENCIES = ['₪', '₽', '$', '€', '₴', '₸', 'BYN'];
 // ---------- Состояние ----------
 const S = {
   cars: [], entries: [], reminders: [], docs: [], tires: [],
-  settings: { currency: '₪', theme: 'auto', customCats: [], lastBackup: null, carId: null, distUnit: 'km', volUnit: 'l', tiresEnabled: false, notifications: false },
+  settings: { currency: '₪', theme: 'auto', customCats: [], lastBackup: null, carId: null, distUnit: 'km', volUnit: 'l', tiresEnabled: false, notifications: false, driveEnabled: false, lastDrive: null, lastChange: null },
   tab: 'home', logFilter: 'all', logSearch: '', statsPeriod: 'year',
 };
 
@@ -123,11 +123,23 @@ async function save(store, obj) {
   const i = list.findIndex(x => x.id === obj.id);
   if (i >= 0) list[i] = obj; else list.push(obj);
   await DB.put(store, obj);
+  dataChanged();
 }
 
 async function remove(store, id) {
   S[store] = S[store].filter(x => x.id !== id);
   await DB.del(store, id);
+  dataChanged();
+}
+
+// После изменений: отметка времени и тихое сохранение в Google Диск, если вход уже выполнен
+function dataChanged() {
+  S.settings.lastChange = new Date().toISOString();
+  clearTimeout(dataChanged._t);
+  dataChanged._t = setTimeout(async () => {
+    await saveSettings();
+    if (S.settings.driveEnabled && GDrive.hasToken()) driveSave(true);
+  }, 3000);
 }
 
 // ---------- Фото: сжимаем, чтобы не занимать много места ----------
@@ -627,10 +639,14 @@ async function unmountTire(t) {
 }
 
 // ---------- Экспорт / импорт ----------
-async function exportJSON() {
-  const data = { app: 'car-app', format: 1, appVersion: APP_VERSION, appBuild: APP_BUILD, exportedAt: new Date().toISOString(),
+function backupData() {
+  return { app: 'car-app', format: 1, appVersion: APP_VERSION, appBuild: APP_BUILD, exportedAt: new Date().toISOString(),
     cars: S.cars, entries: S.entries, reminders: S.reminders, docs: S.docs, tires: S.tires,
-    settings: { currency: S.settings.currency, theme: S.settings.theme, customCats: S.settings.customCats } };
+    settings: { currency: S.settings.currency, theme: S.settings.theme, customCats: S.settings.customCats, distUnit: S.settings.distUnit, volUnit: S.settings.volUnit, tiresEnabled: S.settings.tiresEnabled } };
+}
+
+async function exportJSON() {
+  const data = backupData();
   const name = `avto-kopiya-${today()}.json`;
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   await shareOrDownload(blob, name);
@@ -669,6 +685,13 @@ function importStart(file) {
   reader.onload = () => {
     let data;
     try { data = JSON.parse(reader.result); } catch { return toast('Это не файл копии приложения'); }
+    showImport(data);
+  };
+  reader.readAsText(file);
+}
+
+function showImport(data) {
+  {
     if (!data || data.app !== 'car-app' || !Array.isArray(data.cars)) return toast('Это не файл копии приложения');
     const n = (data.entries || []).length;
     openSheet(`<h3>Загрузить копию</h3>
@@ -680,9 +703,35 @@ function importStart(file) {
       <div class="hint">Одинаковые записи не задвоятся.</div>
       <button class="btn secondary block" data-act="close">Отмена</button>`);
     importStart.data = data;
-  };
-  reader.readAsText(file);
+  }
 }
+
+// ---------- Google Диск ----------
+async function driveSave(silent) {
+  try {
+    if (!silent) { await GDrive.signIn(); toast('Сохраняю в Google Диск…'); }
+    await GDrive.save(backupData(), today());
+    S.settings.lastDrive = new Date().toISOString();
+    S.settings.lastBackup = today();
+    await saveSettings();
+    if (!silent) { toast(`Копия сохранена в Google Диск, папка «${GDrive.FOLDER}»`); render(); }
+  } catch (e) {
+    if (!silent) toast(`Не удалось: ${e.message}`);
+  }
+}
+
+async function driveLoad() {
+  try {
+    await GDrive.signIn();
+    toast('Загружаю из Google Диска…');
+    const data = await GDrive.load();
+    if (!data) return toast('В Google Диске пока нет копии');
+    showImport(data);
+  } catch (e) { toast(`Не удалось: ${e.message}`); }
+}
+
+const driveDue = () => S.settings.driveEnabled && GDrive.configured() && S.entries.length > 0 &&
+  (!S.settings.lastDrive || (S.settings.lastChange && S.settings.lastChange > S.settings.lastDrive && Date.now() - new Date(S.settings.lastDrive) > 3 * 86400000));
 
 async function importApply(replace) {
   const data = importStart.data;
@@ -696,7 +745,10 @@ async function importApply(replace) {
     S[st] = [...map.values()];
   }
   if (data.settings) {
-    if (replace || !S.cars.length) Object.assign(S.settings, { currency: data.settings.currency || S.settings.currency, theme: data.settings.theme || S.settings.theme });
+    if (replace || !S.cars.length) {
+      Object.assign(S.settings, { currency: data.settings.currency || S.settings.currency, theme: data.settings.theme || S.settings.theme });
+      for (const k of ['distUnit', 'volUnit', 'tiresEnabled']) if (data.settings[k] != null) S.settings[k] = data.settings[k];
+    }
     S.settings.customCats = [...new Set([...(S.settings.customCats || []), ...(data.settings.customCats || [])])];
   }
   if (!S.cars.find(c => c.id === S.settings.carId)) S.settings.carId = (S.cars.find(c => !c.sold) || S.cars[0] || {}).id || null;
@@ -714,6 +766,8 @@ function settingsForm() {
     ${field('distUnit', 'Расстояние', S.settings.distUnit, { type: 'select', options: [['km', 'Километры'], ['mi', 'Мили']] })}
     ${field('volUnit', 'Объём топлива', S.settings.volUnit, { type: 'select', options: [['l', 'Литры'], ['gal', 'Галлоны (США)']] })}
     <label class="check"><input type="checkbox" name="tiresEnabled" ${S.settings.tiresEnabled ? 'checked' : ''}> Раздел «Шины»</label>
+    ${GDrive.configured() ? `<label class="check"><input type="checkbox" name="driveEnabled" ${S.settings.driveEnabled ? 'checked' : ''}> Копия в Google Диск</label>
+      <div class="hint">При открытии приложения, если пора, появится кнопка сохранить копию. После неё все изменения сохраняются в Диск сами, пока приложение открыто.</div>` : ''}
     <label class="check"><input type="checkbox" name="notifications" ${S.settings.notifications ? 'checked' : ''}> Уведомления на телефоне</label>
     <div class="hint">Телефон сам проверяет сроки примерно раз в день и присылает уведомление: о ТО, документах и других напоминаниях. Работает, если приложение установлено на главный экран.</div>
     ${S.settings.notifications ? '<button type="button" class="btn secondary small" data-act="test-notify">Прислать проверочное уведомление</button><div style="height:10px"></div>' : ''}
@@ -722,6 +776,7 @@ function settingsForm() {
     onSubmit: async d => {
       S.settings.currency = d.currency; S.settings.theme = d.theme;
       S.settings.distUnit = d.distUnit; S.settings.volUnit = d.volUnit; S.settings.tiresEnabled = !!d.tiresEnabled;
+      S.settings.driveEnabled = !!d.driveEnabled; if (S.settings.driveEnabled) GDrive.preload();
       if (d.notifications && !S.settings.notifications) S.settings.notifications = await enableNotifications();
       else if (!d.notifications && S.settings.notifications) { S.settings.notifications = false; await disableNotifications(); }
       S.settings.customCats = d.customCats.split(',').map(s => s.trim()).filter(Boolean);
@@ -772,6 +827,7 @@ function viewWelcome() {
     <p class="muted">Здесь будут заправки, расходы, ТО и напоминания по вашей машине. Все данные хранятся только в этом телефоне.</p>
     <button class="btn block" data-act="add-car">Добавить машину</button>
     <button class="btn secondary block" data-act="import">У меня есть файл копии</button>
+    ${GDrive.configured() ? (GDrive.preload(), '<button class="btn secondary block" data-act="drive-load">☁️ Загрузить из Google Диска</button>') : ''}
   </div>`;
 }
 
@@ -788,7 +844,10 @@ function viewHome() {
   let html = '';
   const lb = S.settings.lastBackup;
   const daysSince = lb ? Math.round((new Date(today()) - new Date(lb)) / 86400000) : null;
-  if (S.entries.length >= 3 && (daysSince == null || daysSince > 30)) {
+  if (driveDue()) {
+    html += `<div class="banner">☁️ ${S.settings.lastDrive ? 'Есть изменения, которых нет в Google Диске.' : 'Копии в Google Диске ещё нет.'}
+      <button class="btn small" style="margin-top:8px" data-act="drive-save">Сохранить в Google Диск</button></div>`;
+  } else if (!S.settings.driveEnabled && S.entries.length >= 3 && (daysSince == null || daysSince > 30)) {
     html += `<div class="banner">💾 ${lb ? `Резервной копии не было ${daysSince} дн.` : 'Вы ещё не делали резервную копию.'} Данные хранятся только в телефоне.
       <button class="btn small" style="margin-top:8px" data-act="export">Сделать копию</button></div>`;
   }
@@ -925,6 +984,9 @@ function viewMore() {
       <button class="btn secondary block" data-act="import">📥 Загрузить копию из файла</button>
       <div class="hint" style="margin-top:6px">На новом телефоне: установите приложение и загрузите сюда этот файл.</div>
       <button class="btn secondary block" data-act="csv">📊 Таблица расходов для Excel</button>
+      ${S.settings.driveEnabled && GDrive.configured() ? `<div class="muted" style="margin-top:12px">Google Диск: ${S.settings.lastDrive ? `последняя копия ${fmtDate(S.settings.lastDrive.slice(0, 10))}` : 'копии ещё нет'}</div>
+        <button class="btn block" data-act="drive-save">☁️ Сохранить в Google Диск</button>
+        <button class="btn secondary block" data-act="drive-load">☁️ Загрузить из Google Диска</button>` : ''}
     </div>
     <h2>Прочее</h2>
     ${S.settings.tiresEnabled && car() ? '<button class="list-item" data-act="tires"><span class="ico">🛞</span><span class="grow t">Шины</span></button>' : ''}
@@ -976,6 +1038,8 @@ document.addEventListener('click', async ev => {
     case 'import-merge': return importApply(false);
     case 'settings': return settingsForm();
     case 'test-notify': return testNotification();
+    case 'drive-save': return driveSave(false);
+    case 'drive-load': return driveLoad();
     case 'ocr-pick': {
       el.closest('form').querySelector('[name=odo]').value = el.dataset.v;
       el.closest('.ocr-out').textContent = `Подставлено ${fmtNum(Number(el.dataset.v))}. Проверьте число.`;
@@ -1021,6 +1085,7 @@ async function start() {
   applyTheme();
   render();
   if (S.settings.notifications && 'serviceWorker' in navigator) registerPeriodic();
+  if (S.settings.driveEnabled) GDrive.preload();
   // Просим браузер не удалять данные при нехватке места
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
