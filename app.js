@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 8;
+const APP_BUILD = 9;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -330,7 +330,10 @@ function entryForm(type, e) {
   const date = e.date || today();
   const odoPh = odoNow() ? `сейчас ${fmtNum(U.d(odoNow()))}` : '';
   const c = car();
-  let inner = `<div class="two">${field('date', 'Дата', date, { type: 'date' })}${field('odo', type === 'trip' ? `Одометр в конце, ${U.dl()}` : `Пробег, ${U.dl()}`, dispD(e.odo), { type: 'number', placeholder: odoPh })}</div>${ocrBlock()}`;
+  const isFill = type === 'fuel' || type === 'charge';
+  // Для заправки пробег берётся из истории поездок, вписывать его не нужно
+  const odoVal = isNew && isFill && odoNow() ? odoNow() : e.odo;
+  let inner = `<div class="two">${field('date', 'Дата', date, { type: 'date' })}${field('odo', type === 'trip' ? `Одометр в конце, ${U.dl()}` : `Пробег, ${U.dl()}`, dispD(odoVal), { type: 'number', placeholder: odoPh })}</div>${isFill ? '<div class="hint">Пробег взят из ваших поездок. Менять не нужно.</div>' : ocrBlock()}`;
   if (type === 'trip') {
     const start = e.startOdo != null ? e.startOdo : (odoNow() || null);
     inner += `${field('startOdo', `Одометр в начале, ${U.dl()}`, dispD(start), { type: 'number' })}
@@ -347,6 +350,7 @@ function entryForm(type, e) {
       <div class="hint">Заполните любые два поля из трёх, третье посчитается само. Бесплатная зарядка: цена 0.</div>
       <label class="check"><input type="checkbox" name="full" ${e.full !== false ? 'checked' : ''}> Зарядил до 100%</label>
       <div class="hint">Для точного расхода отмечайте полную зарядку.</div>
+      <div class="card" id="fillInfo" hidden></div>
       ${field('station', 'Где заряжал', e.station, { placeholder: 'Дом, станция...' })}`;
   } else if (type === 'fuel') {
     inner += (hasGas(c) ? field('fuelKind', 'Что заправили', e.fuelKind || 'main', { type: 'select', options: [['main', mainFuelName(c)], ['gas', 'Газ']] }) : '') +
@@ -355,6 +359,7 @@ function entryForm(type, e) {
       <div class="hint">Заполните любые два поля из трёх, третье посчитается само.</div>
       <label class="check"><input type="checkbox" name="full" ${e.full !== false ? 'checked' : ''}> Залил полный бак</label>
       <div class="hint">Для точного расхода отмечайте полный бак.</div>
+      <div class="card" id="fillInfo" hidden></div>
       ${field('station', 'АЗС', e.station, { placeholder: 'Например: Paz, Lukoil' })}
       ${field('fuelBrand', 'Марка топлива', e.fuelBrand, { placeholder: '95, ДТ...' })}`;
   } else if (type === 'expense') {
@@ -376,7 +381,8 @@ function entryForm(type, e) {
   inner += field('note', 'Заметка', e.note, { type: 'textarea' }) + photoField('photo', e.photo);
   sheetForm(`${TYPES[type].ico} ${isNew ? 'Новая запись: ' : ''}${TYPES[type].name}`, inner, {
     onSubmit: async d => {
-      const o = { ...e, id: e.id || uid(), carId: e.carId || S.settings.carId, type, date: d.date || today(), odo: keepD(e.odo, num(d.odo)), note: d.note, photo: d.photo || null };
+      const o = { ...e, id: e.id || uid(), carId: e.carId || S.settings.carId, type, date: d.date || today(), odo: keepD(isNew ? null : e.odo, num(d.odo)), note: d.note, photo: d.photo || null };
+      if (isFill && o.odo == null && odoNow()) o.odo = odoNow();
       if (type === 'trip') {
         const start = keepD(e.startOdo, num(d.startOdo));
         if (o.odo == null || start == null || o.odo <= start) { toast('Одометр в конце должен быть больше, чем в начале'); return false; }
@@ -407,11 +413,40 @@ function entryForm(type, e) {
       }
       if (o.odo != null && o.odo < odoNow() - 100000) toast('Проверьте пробег: он сильно меньше текущего');
       await save('entries', o);
-      toast('Сохранено');
+      const pv = isFill && o.full && o.odo ? Calc.fillPreview(carEntries(), fillOpts(type, o.fuelKind), o.odo, type === 'charge' ? o.kwh : o.liters, true, o.id) : null;
+      toast(pv && pv.per != null ? `Сохранено. Пройдено ${km(pv.km)}, расход ${type === 'charge' ? consE(pv.per) : cons(pv.per)}` : 'Сохранено');
     },
     onDelete: isNew ? null : () => remove('entries', e.id),
   });
   if (type === 'trip') bindTrip(isNew);
+  if (isFill) bindFill(type, e);
+}
+
+const fillOpts = (type, kind) => type === 'charge' ? { type: 'charge', qty: 'kwh' } : { kind: kind || 'main' };
+
+// Форма заправки: сколько проехали с прошлой полной заправки (по поездкам) и какой расход
+function bindFill(type, e) {
+  const f = $('#sf'), g = n => f.querySelector(`[name=${n}]`), box = $('#fillInfo');
+  const upd = () => {
+    const odoIn = num(g('odo').value);
+    const odo = odoIn != null ? U.dIn(odoIn) : odoNow();
+    if (!odo) { box.hidden = true; return; }
+    let q = num(g(type === 'charge' ? 'kwh' : 'liters').value);
+    if (q == null) {
+      const p = num(g('price').value), a = num(g('amount').value);
+      if (p && a != null) q = a / p;
+    }
+    if (q != null && type === 'fuel') q = U.vIn(q);
+    const kind = g('fuelKind') ? g('fuelKind').value : 'main';
+    const pv = Calc.fillPreview(carEntries(), fillOpts(type, kind), odo, q, g('full').checked, e.id);
+    if (!pv) { box.hidden = false; box.innerHTML = '<div class="muted">Это первая полная заправка. Расход посчитается со следующей.</div>'; return; }
+    const split = pv.n && (pv.city || pv.hw) ? `<div class="muted">город ${km(pv.city)}, трасса ${km(pv.hw)}</div>` : '';
+    box.hidden = false;
+    box.innerHTML = `<div>С прошлой полной заправки (${fmtDate(pv.prev.date)}): <b>${km(pv.km)}</b></div>
+      <div class="muted">${pv.n ? `по ${pv.n} ${(pv.n === 1 ? 'поездке' : 'поездкам')}` : 'поездок не записано, по одометру'}</div>${split}
+      <div style="margin-top:6px">Расход: <b>${pv.per != null ? (type === 'charge' ? consE(pv.per) : cons(pv.per)) : g('full').checked ? 'введите объём' : 'посчитается, когда зальёте полный бак'}</b></div>`;
+  };
+  f.addEventListener('input', upd); f.addEventListener('change', upd); upd();
 }
 
 // Ползунок «город / трасса» и поля с километрами связаны между собой

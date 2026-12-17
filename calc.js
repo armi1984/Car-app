@@ -21,7 +21,9 @@ const Calc = (() => {
       if (lastFull) litersSince += f[qty];
       if (f.full) {
         if (lastFull && f.odo > lastFull.odo && litersSince > 0) {
-          const km = f.odo - lastFull.odo;
+          // Пройдено: сумма поездок между заправками, а если поездок не записывали — по одометру
+          const t = tripsBetween(entries, lastFull.odo, f.odo);
+          const km = t.n ? t.km : f.odo - lastFull.odo;
           perFill.set(f.id, litersSince / km * 100);
           totalL += litersSince; totalKm += km;
         }
@@ -29,6 +31,31 @@ const Calc = (() => {
       }
     }
     return { perFill, avg: totalKm > 0 ? totalL / totalKm * 100 : null };
+  }
+
+  // Поездки, сделанные между двумя показаниями одометра
+  function tripsBetween(entries, fromOdo, toOdo) {
+    let km = 0, city = 0, hw = 0, n = 0;
+    for (const e of entries) {
+      if (e.type !== 'trip' || !(e.distance > 0) || e.startOdo == null || e.odo == null) continue;
+      if (e.startOdo >= fromOdo - 0.5 && e.odo <= toOdo + 0.5) { km += e.distance; city += e.cityKm || 0; hw += e.hwKm || 0; n++; }
+    }
+    return { km, city, hw, n };
+  }
+
+  // Для формы заправки: что пройдено с прошлой полной заправки и какой получится расход
+  function fillPreview(entries, opts, odo, amountNow, full, excludeId) {
+    const type = opts.type || 'fuel', qty = opts.qty || 'liters', kind = opts.kind;
+    const fills = entries.filter(e => e.id !== excludeId && e.type === type && e.odo > 0 && e.odo <= odo && (!kind || (e.fuelKind || 'main') === kind)).sort(byDateOdo);
+    let prev = null;
+    for (const f of fills) if (f.full) prev = f;
+    if (!prev) return null;
+    let since = 0;
+    for (const f of fills) if (f.odo > prev.odo && !f.full) since += f[qty] || 0;
+    const t = tripsBetween(entries, prev.odo, odo);
+    const km = t.n ? t.km : odo - prev.odo;
+    const total = since + (amountNow || 0);
+    return { prev, ...t, km, byOdo: !t.n, per: full && km > 0 && amountNow > 0 ? total / km * 100 : null };
   }
 
   function currentOdo(car, entries) {
@@ -119,6 +146,6 @@ const Calc = (() => {
     return Number.isFinite(n) ? n : null;
   }
 
-  return { fuelConsumption, currentOdo, addMonths, toISO, reminderDue, reminderStatus, sum, inPeriod, byCategory, monthly, costPerKm, parseNum };
+  return { fuelConsumption, tripsBetween, fillPreview, currentOdo, addMonths, toISO, reminderDue, reminderStatus, sum, inPeriod, byCategory, monthly, costPerKm, parseNum };
 })();
 if (typeof module !== 'undefined') module.exports = Calc;
