@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2563eb">
+  <title>Учёт автомобиля</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <button id="carSwitch" class="car-switch" type="button"></button>
+  </header>
+  <main id="view"></main>
+  <button id="fab" class="fab" type="button" aria-label="Добавить запись">+</button>
+  <nav class="tabs">
+    <button data-tab="home" type="button"><span>🏠</span>Главная</button>
+    <button data-tab="log" type="button"><span>📋</span>Записи</button>
+    <button data-tab="reminders" type="button"><span>🔔</span>Напоминания</button>
+    <button data-tab="stats" type="button"><span>📊</span>Статистика</button>
+    <button data-tab="more" type="button"><span>⚙️</span>Ещё</button>
+  </nav>
+  <div id="sheet" class="sheet hidden" role="dialog" aria-modal="true">
+    <div class="sheet-backdrop"></div>
+    <div class="sheet-body" id="sheetBody"></div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+  <script src="db.js"></script>
+  <script src="calc.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
