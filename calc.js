@@ -9,14 +9,16 @@ const Calc = (() => {
 
   // Расход по методу «от полного бака до полного бака».
   // Возвращает { perFill: Map(id -> л/100км), avg: л/100км | null }
-  function fuelConsumption(entries) {
-    const fills = entries.filter(e => e.type === 'fuel' && e.odo > 0 && e.liters > 0).sort(byDateOdo);
+  // opts: type ('fuel' | 'charge'), qty ('liters' | 'kwh'), kind ('main' | 'gas')
+  function fuelConsumption(entries, opts = {}) {
+    const type = opts.type || 'fuel', qty = opts.qty || 'liters', kind = opts.kind;
+    const fills = entries.filter(e => e.type === type && e.odo > 0 && e[qty] > 0 && (!kind || (e.fuelKind || 'main') === kind)).sort(byDateOdo);
     const perFill = new Map();
     let lastFull = null;
     let litersSince = 0;
     let totalL = 0, totalKm = 0;
     for (const f of fills) {
-      if (lastFull) litersSince += f.liters;
+      if (lastFull) litersSince += f[qty];
       if (f.full) {
         if (lastFull && f.odo > lastFull.odo && litersSince > 0) {
           const km = f.odo - lastFull.odo;

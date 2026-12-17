@@ -1,8 +1,8 @@
 // Хранилище данных в телефоне (IndexedDB). Данные никуда не отправляются.
 const DB = (() => {
   const NAME = 'car-app';
-  const VERSION = 1;
-  const STORES = ['cars', 'entries', 'reminders', 'docs', 'kv'];
+  const VERSION = 2;
+  const STORES = ['cars', 'entries', 'reminders', 'docs', 'tires', 'kv'];
   let dbp = null;
 
   function open() {

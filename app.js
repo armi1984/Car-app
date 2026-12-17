@@ -2,12 +2,13 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 2;
+const APP_BUILD = 3;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
 const TYPES = {
   fuel: { ico: '⛽', name: 'Заправка' },
+  charge: { ico: '🔌', name: 'Зарядка' },
   expense: { ico: '💳', name: 'Расход' },
   service: { ico: '🛠️', name: 'ТО' },
   repair: { ico: '🔧', name: 'Ремонт' },
@@ -30,8 +31,8 @@ const CURRENCIES = ['₪', '₽', '$', '€', '₴', '₸', 'BYN'];
 
 // ---------- Состояние ----------
 const S = {
-  cars: [], entries: [], reminders: [], docs: [],
-  settings: { currency: '₪', theme: 'auto', customCats: [], lastBackup: null, carId: null },
+  cars: [], entries: [], reminders: [], docs: [], tires: [],
+  settings: { currency: '₪', theme: 'auto', customCats: [], lastBackup: null, carId: null, distUnit: 'km', volUnit: 'l', tiresEnabled: false },
   tab: 'home', logFilter: 'all', logSearch: '', statsPeriod: 'year',
 };
 
@@ -43,7 +44,33 @@ const h = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp
 const num = Calc.parseNum;
 const fmtNum = (n, d = 0) => n == null || isNaN(n) ? '—' : Number(n).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d });
 const money = n => n == null || isNaN(n) ? '—' : `${Number(n).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ${S.settings.currency}`;
-const km = n => n == null || isNaN(n) ? '—' : `${fmtNum(n)} км`;
+// Единицы измерения. Внутри всё хранится в км и литрах, на экране — как выбрано в настройках.
+const MI = 1.609344, GAL = 3.785411784;
+const U = {
+  mi: () => S.settings.distUnit === 'mi',
+  gal: () => S.settings.volUnit === 'gal',
+  d: v => U.mi() ? v / MI : v, dIn: v => U.mi() ? v * MI : v,
+  v: v => U.gal() ? v / GAL : v, vIn: v => U.gal() ? v * GAL : v,
+  pv: p => U.gal() ? p * GAL : p, pvIn: p => U.gal() ? p / GAL : p,
+  dl: () => U.mi() ? 'mi' : 'км',
+  vl: () => U.gal() ? 'gal' : 'л',
+};
+const rnd = (v, d) => Math.round(v * 10 ** d) / 10 ** d;
+const km = n => n == null || isNaN(n) ? '—' : `${fmtNum(U.d(n))} ${U.dl()}`;
+const vol = n => n == null || isNaN(n) ? '—' : `${fmtNum(U.v(n), 1)} ${U.vl()}`;
+const cons = l100 => l100 == null ? '—' : (!U.mi() && !U.gal()) ? `${fmtNum(l100, 1)} л/100 км` : `${fmtNum(U.d(100) / U.v(l100), 1)} ${U.dl()}/${U.vl()}`;
+const consE = k => k == null ? '—' : `${fmtNum(U.mi() ? k * MI : k, 1)} кВт·ч/100 ${U.dl()}`;
+const costDist = c => c ? money(rnd(U.mi() ? c * MI : c, 2)) : '—';
+const dispD = v => v == null ? '' : rnd(U.d(v), 0);
+const dispV = v => v == null ? '' : rnd(U.v(v), 2);
+const dispP = v => v == null ? '' : rnd(U.pv(v), 3);
+// Если число на экране не меняли, оставляем исходное значение без потерь на пересчёте
+function keep(orig, inp, toDisp, fromDisp, d) {
+  if (inp == null) return null;
+  if (orig != null && rnd(toDisp(orig), d) === rnd(inp, d)) return orig;
+  return rnd(fromDisp(inp), 3);
+}
+const keepD = (orig, inp) => keep(orig, inp, U.d, U.dIn, 0);
 const fmtDate = iso => { if (!iso) return '—'; const [y, m, d] = iso.split('-'); return `${d}.${m}.${y}`; };
 const monthName = key => new Date(key + '-01T00:00:00').toLocaleString('ru-RU', { month: 'long', year: 'numeric' });
 const shortMonth = key => new Date(key + '-01T00:00:00').toLocaleString('ru-RU', { month: 'short' }).replace('.', '');
@@ -60,7 +87,34 @@ const carReminders = () => S.reminders.filter(r => r.carId === S.settings.carId)
 const carDocs = () => S.docs.filter(d => d.carId === S.settings.carId || !d.carId);
 const odoNow = () => Calc.currentOdo(car(), carEntries());
 const expenseCats = () => [...EXPENSE_CATS.slice(0, -1), ...S.settings.customCats, 'Прочее'];
-const entryCat = e => e.type === 'expense' ? (e.category || 'Прочее') : TYPES[e.type].name === 'Заправка' ? 'Топливо' : TYPES[e.type].name;
+const entryCat = e => e.type === 'expense' ? (e.category || 'Прочее') : e.type === 'fuel' ? 'Топливо' : e.type === 'charge' ? 'Электричество' : TYPES[e.type].name;
+const isElectric = c => !!c && c.fuelType === 'Электро';
+const canCharge = c => !!c && (c.fuelType === 'Электро' || !!c.canCharge);
+const hasLiquid = c => !isElectric(c);
+const hasGas = c => !!c && c.secondFuel === 'Газ' && c.fuelType !== 'Газ';
+const mainFuelName = c => c && c.fuelType && c.fuelType !== 'Гибрид' ? c.fuelType : 'Бензин';
+// Расход по каждому виду топлива машины
+function consumptions(entries, c = car()) {
+  const out = [];
+  if (hasLiquid(c)) {
+    out.push({ key: 'main', label: mainFuelName(c), ...Calc.fuelConsumption(entries, { kind: 'main' }) });
+    if (hasGas(c)) out.push({ key: 'gas', label: 'Газ', ...Calc.fuelConsumption(entries, { kind: 'gas' }) });
+  }
+  if (canCharge(c)) out.push({ key: 'charge', label: 'Электричество', electric: true, ...Calc.fuelConsumption(entries, { type: 'charge', qty: 'kwh' }) });
+  return out;
+}
+const consText = x => x.avg == null ? '—' : x.electric ? consE(x.avg) : cons(x.avg);
+function perFillAll(list) {
+  const m = new Map();
+  for (const x of list) for (const [k, v] of x.perFill) m.set(k, x.electric ? consE(v) : cons(v));
+  return m;
+}
+function triple(q, p, a) {
+  if (q != null && p != null && a == null) a = rnd(q * p, 2);
+  else if (q && a != null && p == null) p = rnd(a / q, 3);
+  else if (p && a != null && q == null) q = rnd(a / p, 2);
+  return [q, p, a];
+}
 
 async function saveSettings() { await DB.setKV('settings', S.settings); }
 
@@ -190,11 +244,13 @@ function carForm(c) {
     <div class="two">${field('make', 'Марка', c.make)}${field('model', 'Модель', c.model)}</div>
     <div class="two">${field('year', 'Год выпуска', c.year, { type: 'number' })}${field('plate', 'Госномер', c.plate)}</div>
     ${field('vin', 'VIN', c.vin)}
-    <div class="two">${field('fuelType', 'Топливо', c.fuelType || 'Бензин', { type: 'select', options: FUEL_TYPES })}${field('tank', 'Объём бака, л', c.tank, { type: 'number' })}</div>
+    <div class="two">${field('fuelType', 'Топливо', c.fuelType || 'Бензин', { type: 'select', options: FUEL_TYPES })}${field('tank', `Объём бака, ${U.vl()}`, dispV(c.tank), { type: 'number' })}</div>
+    ${field('secondFuel', 'Второе топливо', c.secondFuel || '', { type: 'select', options: [['', 'Нет'], ['Газ', 'Газ (ГБО)']] })}
+    <label class="check"><input type="checkbox" name="canCharge" ${c.canCharge ? 'checked' : ''}> Заряжается от розетки (подключаемый гибрид)</label>
     ${field('engine', 'Двигатель (объём, тип)', c.engine)}
     ${field('color', 'Цвет', c.color)}
     <div class="two">${field('purchaseDate', 'Дата покупки', c.purchaseDate, { type: 'date' })}${field('purchasePrice', 'Цена покупки', c.purchasePrice, { type: 'number' })}</div>
-    ${isNew ? field('odoNow', 'Пробег сейчас, км', '', { type: 'number' }) : field('purchaseOdo', 'Пробег при покупке, км', c.purchaseOdo, { type: 'number' })}
+    ${isNew ? field('odoNow', `Пробег сейчас, ${U.dl()}`, '', { type: 'number' }) : field('purchaseOdo', `Пробег при покупке, ${U.dl()}`, dispD(c.purchaseOdo), { type: 'number' })}
     ${first ? field('currency', 'Валюта', S.settings.currency, { type: 'select', options: CURRENCIES }) : ''}
     ${!isNew ? `<label class="check"><input type="checkbox" name="sold" ${c.sold ? 'checked' : ''}> Машина продана</label>
       <div class="two">${field('soldDate', 'Дата продажи', c.soldDate, { type: 'date' })}${field('soldPrice', 'Цена продажи', c.soldPrice, { type: 'number' })}</div>` : ''}
@@ -203,9 +259,9 @@ function carForm(c) {
     onSubmit: async d => {
       if (!d.name) { toast('Введите название машины'); return false; }
       const obj = { ...c, id: c.id || uid(), name: d.name, make: d.make, model: d.model, year: num(d.year), plate: d.plate, vin: d.vin,
-        fuelType: d.fuelType, tank: num(d.tank), engine: d.engine, color: d.color, purchaseDate: d.purchaseDate, purchasePrice: num(d.purchasePrice),
-        purchaseOdo: isNew ? null : num(d.purchaseOdo), photo: d.photo || null, sold: !!d.sold, soldDate: d.soldDate || null, soldPrice: num(d.soldPrice) };
-      if (isNew && num(d.odoNow)) obj.manualOdo = { odo: num(d.odoNow), date: today() };
+        fuelType: d.fuelType, tank: keep(c.tank, num(d.tank), U.v, U.vIn, 2), secondFuel: d.secondFuel || null, canCharge: !!d.canCharge, engine: d.engine, color: d.color, purchaseDate: d.purchaseDate, purchasePrice: num(d.purchasePrice),
+        purchaseOdo: isNew ? null : keepD(c.purchaseOdo, num(d.purchaseOdo)), photo: d.photo || null, sold: !!d.sold, soldDate: d.soldDate || null, soldPrice: num(d.soldPrice) };
+      if (isNew && num(d.odoNow)) obj.manualOdo = { odo: keepD(null, num(d.odoNow)), date: today() };
       await save('cars', obj);
       if (first && d.currency) S.settings.currency = d.currency;
       if (isNew) { S.settings.carId = obj.id; }
@@ -213,7 +269,7 @@ function carForm(c) {
       toast(isNew ? 'Машина добавлена' : 'Сохранено');
     },
     onDelete: isNew ? null : async () => {
-      for (const st of ['entries', 'reminders', 'docs']) for (const x of S[st].filter(x => x.carId === c.id)) await remove(st, x.id);
+      for (const st of ['entries', 'reminders', 'docs', 'tires']) for (const x of S[st].filter(x => x.carId === c.id)) await remove(st, x.id);
       await remove('cars', c.id);
       S.settings.carId = (S.cars.find(x => !x.sold) || S.cars[0] || {}).id || null;
       await saveSettings();
@@ -237,10 +293,19 @@ function entryForm(type, e) {
   const isNew = !e;
   e = e || {};
   const date = e.date || today();
-  const odoPh = odoNow() ? `сейчас ${fmtNum(odoNow())}` : '';
-  let inner = `<div class="two">${field('date', 'Дата', date, { type: 'date' })}${field('odo', 'Пробег, км', e.odo, { type: 'number', placeholder: odoPh })}</div>`;
-  if (type === 'fuel') {
-    inner += `<div class="two">${field('liters', 'Литров', e.liters, { type: 'number' })}${field('price', 'Цена за литр', e.price, { type: 'number' })}</div>
+  const odoPh = odoNow() ? `сейчас ${fmtNum(U.d(odoNow()))}` : '';
+  const c = car();
+  let inner = `<div class="two">${field('date', 'Дата', date, { type: 'date' })}${field('odo', `Пробег, ${U.dl()}`, dispD(e.odo), { type: 'number', placeholder: odoPh })}</div>`;
+  if (type === 'charge') {
+    inner += `<div class="two">${field('kwh', 'кВт·ч', e.kwh, { type: 'number' })}${field('price', 'Цена за кВт·ч', e.price, { type: 'number' })}</div>
+      ${field('amount', 'Сумма', e.amount, { type: 'number', placeholder: 'посчитается сама' })}
+      <div class="hint">Заполните любые два поля из трёх, третье посчитается само. Бесплатная зарядка: цена 0.</div>
+      <label class="check"><input type="checkbox" name="full" ${e.full !== false ? 'checked' : ''}> Зарядил до 100%</label>
+      <div class="hint">Для точного расхода отмечайте полную зарядку.</div>
+      ${field('station', 'Где заряжал', e.station, { placeholder: 'Дом, станция...' })}`;
+  } else if (type === 'fuel') {
+    inner += (hasGas(c) ? field('fuelKind', 'Что заправили', e.fuelKind || 'main', { type: 'select', options: [['main', mainFuelName(c)], ['gas', 'Газ']] }) : '') +
+      `<div class="two">${field('liters', U.gal() ? 'Галлонов' : 'Литров', dispV(e.liters), { type: 'number' })}${field('price', U.gal() ? 'Цена за галлон' : 'Цена за литр', dispP(e.price), { type: 'number' })}</div>
       ${field('amount', 'Сумма', e.amount, { type: 'number', placeholder: 'посчитается сама' })}
       <div class="hint">Заполните любые два поля из трёх, третье посчитается само.</div>
       <label class="check"><input type="checkbox" name="full" ${e.full !== false ? 'checked' : ''}> Залил полный бак</label>
@@ -266,14 +331,15 @@ function entryForm(type, e) {
   inner += field('note', 'Заметка', e.note, { type: 'textarea' }) + photoField('photo', e.photo);
   sheetForm(`${TYPES[type].ico} ${isNew ? 'Новая запись: ' : ''}${TYPES[type].name}`, inner, {
     onSubmit: async d => {
-      const o = { ...e, id: e.id || uid(), carId: e.carId || S.settings.carId, type, date: d.date || today(), odo: num(d.odo), note: d.note, photo: d.photo || null };
-      if (type === 'fuel') {
-        let L = num(d.liters), p = num(d.price), a = num(d.amount);
-        if (L && p && !a) a = Math.round(L * p * 100) / 100;
-        else if (L && a && !p) p = Math.round(a / L * 100) / 100;
-        else if (p && a && !L) L = Math.round(a / p * 100) / 100;
-        if (!a) { toast('Заполните хотя бы литры и цену или сумму'); return false; }
-        Object.assign(o, { liters: L, price: p, amount: a, full: !!d.full, station: d.station, fuelBrand: d.fuelBrand });
+      const o = { ...e, id: e.id || uid(), carId: e.carId || S.settings.carId, type, date: d.date || today(), odo: keepD(e.odo, num(d.odo)), note: d.note, photo: d.photo || null };
+      if (type === 'charge') {
+        const [q, p, a] = triple(num(d.kwh), num(d.price), num(d.amount));
+        if (a == null) { toast('Заполните хотя бы кВт·ч и цену или сумму'); return false; }
+        Object.assign(o, { kwh: q, price: p, amount: a, full: !!d.full, station: d.station });
+      } else if (type === 'fuel') {
+        const [q, p, a] = triple(num(d.liters), num(d.price), num(d.amount));
+        if (a == null) { toast('Заполните хотя бы объём и цену или сумму'); return false; }
+        Object.assign(o, { liters: keep(e.liters, q, U.v, U.vIn, 2), price: keep(e.price, p, U.pv, U.pvIn, 3), amount: a, full: !!d.full, station: d.station, fuelBrand: d.fuelBrand, fuelKind: d.fuelKind || 'main' });
       } else if (type === 'expense') {
         const a = num(d.amount);
         if (a == null) { toast('Введите сумму'); return false; }
@@ -297,20 +363,21 @@ function entryForm(type, e) {
 
 function odoForm() {
   const c = car();
-  sheetForm('Обновить пробег', `${field('odo', 'Пробег сейчас, км', '', { type: 'number', placeholder: odoNow() ? `было ${fmtNum(odoNow())}` : '', required: true })}`, {
+  sheetForm('Обновить пробег', `${field('odo', `Пробег сейчас, ${U.dl()}`, '', { type: 'number', placeholder: odoNow() ? `было ${fmtNum(U.d(odoNow()))}` : '', required: true })}`, {
     onSubmit: async d => {
       const v = num(d.odo);
       if (!v) { toast('Введите пробег'); return false; }
-      await save('cars', { ...c, manualOdo: { odo: v, date: today() } });
+      await save('cars', { ...c, manualOdo: { odo: keepD(null, v), date: today() } });
       toast('Пробег обновлён');
     },
   });
 }
 
-function entryLine(e, fc) {
+function entryLine(e, pf) {
   const t = TYPES[e.type];
   let title = t.name, sub = [];
-  if (e.type === 'fuel') { title = `Заправка${e.liters ? ` ${fmtNum(e.liters, 1)} л` : ''}`; if (fc && fc.perFill.has(e.id)) sub.push(`${fmtNum(fc.perFill.get(e.id), 1)} л/100 км`); if (e.station) sub.push(e.station); }
+  if (e.type === 'fuel') { title = `${e.fuelKind === 'gas' ? 'Газ' : 'Заправка'}${e.liters ? ` ${vol(e.liters)}` : ''}`; if (pf && pf.has(e.id)) sub.push(pf.get(e.id)); if (e.station) sub.push(e.station); }
+  if (e.type === 'charge') { title = `Зарядка${e.kwh ? ` ${fmtNum(e.kwh, 1)} кВт·ч` : ''}`; if (pf && pf.has(e.id)) sub.push(pf.get(e.id)); if (e.station) sub.push(e.station); }
   if (e.type === 'expense') title = e.category || 'Расход';
   if (e.type === 'service') { if (e.works) sub.push(e.works.split('\n')[0]); }
   if (e.type === 'repair') { if (e.problem) title = `Ремонт: ${e.problem}`; }
@@ -324,9 +391,14 @@ function entryLine(e, fc) {
 }
 
 function addMenu() {
-  if (!car()) return carForm();
+  const c = car();
+  if (!c) return carForm();
+  const items = [];
+  if (hasLiquid(c)) items.push(['fuel', '⛽', 'Заправка']);
+  if (canCharge(c)) items.push(['charge', '🔌', 'Зарядка']);
+  items.push(['expense', '💳', 'Расход'], ['service', '🛠️', 'ТО'], ['repair', '🔧', 'Ремонт']);
   openSheet(`<h3>Что добавить?</h3>
-    ${[['fuel', '⛽', 'Заправка'], ['expense', '💳', 'Расход'], ['service', '🛠️', 'ТО'], ['repair', '🔧', 'Ремонт']].map(([t, i, n]) =>
+    ${items.map(([t, i, n]) =>
       `<button class="list-item" data-act="new-entry" data-type="${t}"><span class="ico">${i}</span><span class="grow t">${n}</span></button>`).join('')}
     <button class="list-item" data-act="odo"><span class="ico">🔢</span><span class="grow t">Обновить пробег</span></button>
     <button class="list-item" data-act="new-reminder"><span class="ico">🔔</span><span class="grow t">Напоминание</span></button>
@@ -336,27 +408,28 @@ function addMenu() {
 
 // ---------- Напоминания ----------
 function reminderForm(r) {
-  const isNew = !r;
+  const isNew = !r || !r.id;
   r = r || {};
-  const mode = r.dueDate && !r.intervalKm && !r.intervalMonths ? 'date' : (isNew ? 'interval' : (r.intervalKm || r.intervalMonths ? 'interval' : 'date'));
+  const mode = r.mode || (r.dueDate && !r.intervalKm && !r.intervalMonths ? 'date' : (isNew ? 'interval' : (r.intervalKm || r.intervalMonths ? 'interval' : 'date')));
   sheetForm(isNew ? 'Новое напоминание' : 'Напоминание', `
     ${field('title', 'Что сделать', r.title, { required: true, placeholder: 'Например: Замена масла' })}
-    ${field('mode', 'Как напоминать', mode, { type: 'select', options: [['interval', 'Регулярно: каждые N км или месяцев'], ['date', 'Один раз к дате или пробегу']] })}
+    ${field('mode', 'Как напоминать', mode, { type: 'select', options: [['interval', `Регулярно: каждые N ${U.dl()} или месяцев`], ['date', 'Один раз к дате или пробегу']] })}
     <div data-mode="interval">
-      <div class="two">${field('intervalKm', 'Каждые, км', r.intervalKm, { type: 'number' })}${field('intervalMonths', 'Каждые, месяцев', r.intervalMonths, { type: 'number' })}</div>
+      <div class="two">${field('intervalKm', `Каждые, ${U.dl()}`, dispD(r.intervalKm), { type: 'number' })}${field('intervalMonths', 'Каждые, месяцев', r.intervalMonths, { type: 'number' })}</div>
       <div class="hint">Когда делали последний раз:</div>
-      <div class="two">${field('lastDate', 'Дата', r.lastDate, { type: 'date' })}${field('lastOdo', 'Пробег, км', r.lastOdo, { type: 'number' })}</div>
+      <div class="two">${field('lastDate', 'Дата', r.lastDate, { type: 'date' })}${field('lastOdo', `Пробег, ${U.dl()}`, dispD(r.lastOdo), { type: 'number' })}</div>
     </div>
     <div data-mode="date">
-      <div class="two">${field('dueDate', 'К дате', r.dueDate, { type: 'date' })}${field('dueOdo', 'К пробегу, км', r.dueOdo, { type: 'number' })}</div>
+      <div class="two">${field('dueDate', 'К дате', r.dueDate, { type: 'date' })}${field('dueOdo', `К пробегу, ${U.dl()}`, dispD(r.dueOdo), { type: 'number' })}</div>
     </div>
     ${field('note', 'Заметка', r.note, { type: 'textarea' })}
   `, {
     onSubmit: async d => {
       if (!d.title) { toast('Напишите, что сделать'); return false; }
       const o = { ...r, id: r.id || uid(), carId: r.carId || S.settings.carId, title: d.title, note: d.note };
-      if (d.mode === 'interval') Object.assign(o, { intervalKm: num(d.intervalKm), intervalMonths: num(d.intervalMonths), lastDate: d.lastDate || null, lastOdo: num(d.lastOdo), dueDate: null, dueOdo: null });
-      else Object.assign(o, { dueDate: d.dueDate || null, dueOdo: num(d.dueOdo), intervalKm: null, intervalMonths: null });
+      delete o.mode;
+      if (d.mode === 'interval') Object.assign(o, { intervalKm: keepD(r.intervalKm, num(d.intervalKm)), intervalMonths: num(d.intervalMonths), lastDate: d.lastDate || null, lastOdo: keepD(r.lastOdo, num(d.lastOdo)), dueDate: null, dueOdo: null });
+      else Object.assign(o, { dueDate: d.dueDate || null, dueOdo: keepD(r.dueOdo, num(d.dueOdo)), intervalKm: null, intervalMonths: null });
       await save('reminders', o);
       toast('Сохранено');
     },
@@ -381,7 +454,7 @@ function reminderLine(row) {
   const { r, st } = row;
   const parts = [];
   if (st.dueDate) parts.push(st.daysLeft < 0 ? `просрочено на ${-st.daysLeft} дн.` : st.daysLeft === 0 ? 'сегодня' : `${fmtDate(st.dueDate)} (через ${st.daysLeft} дн.)`);
-  if (st.dueOdo) parts.push(st.kmLeft < 0 ? `пробег превышен на ${fmtNum(-st.kmLeft)} км` : `на ${fmtNum(st.dueOdo)} км (осталось ${fmtNum(st.kmLeft)})`);
+  if (st.dueOdo) parts.push(st.kmLeft < 0 ? `пробег превышен на ${km(-st.kmLeft)}` : `на ${km(st.dueOdo)} (осталось ${km(st.kmLeft)})`);
   if (st.status === 'none') parts.push(r.intervalKm || r.intervalMonths ? 'Нажмите, чтобы указать, когда делали последний раз' : 'Нажмите, чтобы указать дату');
   const badge = { over: '<span class="badge over">пора</span>', soon: '<span class="badge soon">скоро</span>', ok: '<span class="badge ok">ок</span>', none: '' }[st.status];
   const act = row.kind === 'rem' ? `data-act="edit-reminder" data-id="${r.id}"` : row.kind === 'doc' ? `data-act="edit-doc" data-id="${r.id}"` : `data-act="edit-entry" data-id="${r.id}"`;
@@ -404,7 +477,7 @@ function templatesForm() {
   const list = REMINDER_TEMPLATES.filter(t => !have.has(t.title));
   if (!list.length) return toast('Все стандартные напоминания уже добавлены');
   sheetForm('Стандартные напоминания', `<div class="hint">Отметьте нужные. Интервалы примерные, их можно поменять, открыв напоминание.</div>
-    ${list.map((t, i) => `<label class="check"><input type="checkbox" name="t[]" value="${i}" checked> ${h(t.title)}${t.intervalKm ? ` — ${fmtNum(t.intervalKm)} км` : ''}${t.intervalMonths ? ` / ${t.intervalMonths} мес.` : ''}${t.byDate ? ' — по дате' : ''}</label>`).join('')}`, {
+    ${list.map((t, i) => `<label class="check"><input type="checkbox" name="t[]" value="${i}" checked> ${h(t.title)}${t.intervalKm ? ` — ${km(t.intervalKm)}` : ''}${t.intervalMonths ? ` / ${t.intervalMonths} мес.` : ''}${t.byDate ? ' — по дате' : ''}</label>`).join('')}`, {
     submitText: 'Добавить',
     onSubmit: async d => {
       for (const i of d['t[]'] || []) {
@@ -446,10 +519,95 @@ function showDoc(d) {
     <button class="btn secondary block" data-act="close">Закрыть</button>`);
 }
 
+// ---------- Шины ----------
+const SEASONS = ['Летние', 'Зимние', 'Всесезонные'];
+const carTires = () => S.tires.filter(t => t.carId === S.settings.carId);
+const tireMounted = t => !!t && (t.mounts || []).length > 0 && !t.mounts[t.mounts.length - 1].offDate;
+const tireName = t => [t.season, t.brand, t.model].filter(Boolean).join(' ') || 'Шины';
+function tireKm(t) {
+  const now = odoNow();
+  return (t.mounts || []).reduce((s, m) => s + Math.max(0, (m.offOdo != null ? m.offOdo : now) - (m.onOdo || 0)), 0);
+}
+
+async function unmountAll(date, odo) {
+  for (const t of carTires().filter(tireMounted)) {
+    const mounts = t.mounts.slice();
+    mounts[mounts.length - 1] = { ...mounts[mounts.length - 1], offDate: date, offOdo: odo };
+    await save('tires', { ...t, mounts });
+  }
+}
+
+function tiresView() {
+  const list = carTires().sort((a, b) => tireMounted(b) - tireMounted(a));
+  openSheet(`<h3>🛞 Шины</h3>
+    ${list.length ? list.map(t => `<button class="list-item" data-act="edit-tire" data-id="${t.id}"><span class="ico">🛞</span>
+      <span class="grow"><div class="t">${h(tireName(t))} ${tireMounted(t) ? '<span class="badge ok">на машине</span>' : ''}</div>
+      <div class="s">${h([t.size, t.dot ? `${t.dot} г.` : '', `пробег ${km(tireKm(t))}`].filter(Boolean).join(' · '))}</div></span></button>`).join('')
+      : '<div class="card muted">Добавьте летний и зимний комплект, и приложение будет считать пробег каждого.</div>'}
+    <button class="btn block" data-act="new-tire">+ Комплект шин</button>
+    <button class="btn secondary block" data-act="tire-reminder">🔔 Напомнить о переобувке</button>
+    <button class="btn secondary block" data-act="close">Закрыть</button>`);
+}
+
+function tireForm(t) {
+  const isNew = !t;
+  t = t || {};
+  const mounted = tireMounted(t);
+  sheetForm(isNew ? 'Новый комплект шин' : tireName(t), `
+    ${!isNew ? `<div class="card"><div>Пробег на этом комплекте: <b>${km(tireKm(t))}</b></div>
+      ${(t.mounts || []).slice().reverse().map(m => `<div class="muted">${fmtDate(m.onDate)} — ${m.offDate ? fmtDate(m.offDate) : 'сейчас'}</div>`).join('')}
+      <button type="button" class="btn small" style="margin-top:8px" data-act="${mounted ? 'unmount-tire' : 'mount-tire'}" data-id="${t.id}">${mounted ? 'Снять с машины' : 'Поставить на машину'}</button></div>` : ''}
+    ${field('season', 'Сезон', t.season || 'Летние', { type: 'select', options: SEASONS })}
+    <div class="two">${field('brand', 'Марка', t.brand)}${field('model', 'Модель', t.model)}</div>
+    <div class="two">${field('size', 'Размер', t.size, { placeholder: '205/55 R16' })}${field('dot', 'Год выпуска', t.dot, { type: 'number' })}</div>
+    <div class="two">${field('purchaseDate', 'Дата покупки', t.purchaseDate, { type: 'date' })}${field('price', 'Цена комплекта', t.price, { type: 'number' })}</div>
+    ${isNew ? `<label class="check"><input type="checkbox" name="addExpense" checked> Добавить покупку в расходы</label>
+      <label class="check"><input type="checkbox" name="mountNow"> Сейчас стоят на машине</label>` : ''}
+    ${field('note', 'Заметка', t.note, { type: 'textarea' })}
+    ${photoField('photo', t.photo, 'Фото шин')}
+  `, {
+    onSubmit: async d => {
+      const o = { ...t, id: t.id || uid(), carId: t.carId || S.settings.carId, season: d.season, brand: d.brand, model: d.model, size: d.size, dot: num(d.dot),
+        purchaseDate: d.purchaseDate || null, price: num(d.price), note: d.note, photo: d.photo || null, mounts: t.mounts || [] };
+      if (isNew && d.mountNow) { await unmountAll(today(), odoNow()); o.mounts = [{ onDate: today(), onOdo: odoNow() }]; }
+      await save('tires', o);
+      if (isNew && d.addExpense && o.price) await save('entries', { id: uid(), carId: o.carId, type: 'expense', category: 'Запчасти и аксессуары', date: o.purchaseDate || today(), amount: o.price, note: `Шины: ${tireName(o)}` });
+      toast('Сохранено');
+    },
+    onDelete: isNew ? null : () => remove('tires', t.id),
+  });
+}
+
+function mountForm(t) {
+  sheetForm(`Поставить: ${tireName(t)}`, `
+    <div class="two">${field('date', 'Дата', today(), { type: 'date' })}${field('odo', `Пробег, ${U.dl()}`, dispD(odoNow()), { type: 'number' })}</div>
+    ${field('cost', 'Стоимость шиномонтажа (если был)', '', { type: 'number' })}
+    <div class="hint">Комплект, который стоял на машине, будет снят с этой датой и пробегом.</div>`, {
+    submitText: 'Поставить',
+    onSubmit: async d => {
+      const date = d.date || today();
+      const odo = keepD(odoNow(), num(d.odo)) || odoNow();
+      await unmountAll(date, odo);
+      const fresh = S.tires.find(x => x.id === t.id);
+      await save('tires', { ...fresh, mounts: [...(fresh.mounts || []), { onDate: date, onOdo: odo }] });
+      const cost = num(d.cost);
+      if (cost) await save('entries', { id: uid(), carId: t.carId, type: 'expense', category: 'Шиномонтаж', date, odo, amount: cost, note: `Поставили: ${tireName(t)}` });
+      toast('Шины поставлены');
+    },
+  });
+}
+
+async function unmountTire(t) {
+  const mounts = t.mounts.slice();
+  mounts[mounts.length - 1] = { ...mounts[mounts.length - 1], offDate: today(), offOdo: odoNow() };
+  await save('tires', { ...t, mounts });
+  closeSheet(); render(); toast('Шины сняты');
+}
+
 // ---------- Экспорт / импорт ----------
 async function exportJSON() {
   const data = { app: 'car-app', format: 1, appVersion: APP_VERSION, appBuild: APP_BUILD, exportedAt: new Date().toISOString(),
-    cars: S.cars, entries: S.entries, reminders: S.reminders, docs: S.docs,
+    cars: S.cars, entries: S.entries, reminders: S.reminders, docs: S.docs, tires: S.tires,
     settings: { currency: S.settings.currency, theme: S.settings.theme, customCats: S.settings.customCats } };
   const name = `avto-kopiya-${today()}.json`;
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
@@ -473,10 +631,12 @@ async function shareOrDownload(blob, name) {
 }
 
 function exportCSV() {
-  const cols = ['Машина', 'Дата', 'Тип', 'Категория', 'Пробег', 'Литры', 'Цена за литр', 'Сумма', 'Где', 'Описание', 'Заметка'];
+  const cols = ['Машина', 'Дата', 'Тип', 'Категория', `Пробег, ${U.dl()}`, 'Количество', 'Единица', 'Цена за единицу', 'Сумма', 'Где', 'Описание', 'Заметка'];
   const q = v => { const s = v == null ? '' : String(v); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const carName = id => (S.cars.find(c => c.id === id) || {}).name || '';
-  const rows = [...S.entries].sort((a, b) => a.date < b.date ? -1 : 1).map(e => [carName(e.carId), fmtDate(e.date), TYPES[e.type].name, entryCat(e), e.odo, e.liters, e.price, e.amount,
+  const rows = [...S.entries].sort((a, b) => a.date < b.date ? -1 : 1).map(e => [carName(e.carId), fmtDate(e.date), TYPES[e.type].name, entryCat(e), e.odo != null ? rnd(U.d(e.odo), 0) : null,
+    e.type === 'charge' ? e.kwh : e.liters != null ? rnd(U.v(e.liters), 2) : null, e.type === 'charge' ? 'кВт·ч' : e.type === 'fuel' ? U.vl() : '',
+    e.type === 'charge' ? e.price : e.price != null ? rnd(U.pv(e.price), 3) : null, e.amount,
     e.station || e.place || '', [e.problem, e.works].filter(Boolean).join(': '), e.note].map(v => typeof v === 'number' ? String(v).replace('.', ',') : v).map(q).join(';'));
   const csv = '\ufeff' + [cols.join(';'), ...rows].join('\r\n');
   shareOrDownload(new Blob([csv], { type: 'text/csv' }), `avto-rashody-${today()}.csv`);
@@ -529,10 +689,14 @@ function settingsForm() {
   sheetForm('Настройки', `
     ${field('currency', 'Валюта', S.settings.currency, { type: 'select', options: CURRENCIES })}
     ${field('theme', 'Тема', S.settings.theme, { type: 'select', options: [['auto', 'Как в телефоне'], ['light', 'Светлая'], ['dark', 'Тёмная']] })}
+    ${field('distUnit', 'Расстояние', S.settings.distUnit, { type: 'select', options: [['km', 'Километры'], ['mi', 'Мили']] })}
+    ${field('volUnit', 'Объём топлива', S.settings.volUnit, { type: 'select', options: [['l', 'Литры'], ['gal', 'Галлоны (США)']] })}
+    <label class="check"><input type="checkbox" name="tiresEnabled" ${S.settings.tiresEnabled ? 'checked' : ''}> Раздел «Шины»</label>
     ${field('customCats', 'Свои категории расходов (через запятую)', S.settings.customCats.join(', '), { placeholder: 'Например: Детское кресло, Видеорегистратор' })}
   `, {
     onSubmit: async d => {
       S.settings.currency = d.currency; S.settings.theme = d.theme;
+      S.settings.distUnit = d.distUnit; S.settings.volUnit = d.volUnit; S.settings.tiresEnabled = !!d.tiresEnabled;
       S.settings.customCats = d.customCats.split(',').map(s => s.trim()).filter(Boolean);
       await saveSettings(); applyTheme(); toast('Сохранено');
     },
@@ -561,7 +725,8 @@ function viewHome() {
   const es = carEntries();
   const month = today().slice(0, 7);
   const monthSum = Calc.sum(es.filter(e => e.date && e.date.startsWith(month)));
-  const fc = Calc.fuelConsumption(es);
+  const cs = consumptions(es);
+  const pf = perFillAll(cs);
   const cpk = Calc.costPerKm(es, c);
   const rem = allReminderRows().filter(x => x.st.status === 'over' || x.st.status === 'soon').slice(0, 5);
   const last = [...es].sort((a, b) => b.date.localeCompare(a.date) || (b.odo || 0) - (a.odo || 0)).slice(0, 5);
@@ -574,14 +739,19 @@ function viewHome() {
   }
   html += `<div class="grid2">
     <button class="kpi" style="border:0;text-align:left" data-act="odo"><div class="l">Пробег</div><div class="v">${km(odoNow())}</div></button>
-    <div class="kpi"><div class="l">Средний расход</div><div class="v">${fc.avg ? `${fmtNum(fc.avg, 1)} л` : '—'}</div><div class="l">на 100 км</div></div>
+    <div class="kpi"><div class="l">Средний расход</div>${cs.length ? cs.map(x => `${cs.length > 1 ? `<div class="l" style="margin-top:4px">${h(x.label)}</div>` : ''}<div class="v" style="font-size:17px">${consText(x)}</div>`).join('') : '<div class="v">—</div>'}</div>
     <div class="kpi"><div class="l">Расходы за месяц</div><div class="v">${money(monthSum)}</div></div>
-    <div class="kpi"><div class="l">Цена 1 км</div><div class="v">${cpk ? money(Math.round(cpk * 100) / 100) : '—'}</div></div>
+    <div class="kpi"><div class="l">Цена 1 ${U.dl()}</div><div class="v">${costDist(cpk)}</div></div>
   </div>`;
+  if (S.settings.tiresEnabled) {
+    const on = carTires().find(tireMounted);
+    html += `<button class="list-item" style="margin-top:10px" data-act="tires"><span class="ico">🛞</span><span class="grow"><div class="t">${on ? `На машине: ${h(tireName(on))}` : 'Шины'}</div>
+      <div class="s">${on ? `пробег на комплекте ${km(tireKm(on))}` : 'Добавьте комплекты шин'}</div></span></button>`;
+  }
   html += `<h2>Скоро</h2>`;
   html += rem.length ? rem.map(reminderLine).join('') : `<div class="card muted">Ничего срочного. ${carReminders().length ? '' : '<br><button class="btn small" style="margin-top:8px" data-act="templates">Добавить стандартные напоминания</button>'}</div>`;
   html += `<h2>Последние записи</h2>`;
-  html += last.length ? last.map(e => entryLine(e, fc)).join('') : `<div class="card muted">Пока пусто. Нажмите «+» внизу, чтобы добавить заправку или расход.</div>`;
+  html += last.length ? last.map(e => entryLine(e, pf)).join('') : `<div class="card muted">Пока пусто. Нажмите «+» внизу, чтобы добавить заправку или расход.</div>`;
   return html;
 }
 
@@ -591,12 +761,12 @@ function viewLog() {
   let es = carEntries().filter(e => f === 'all' || e.type === f);
   if (q) es = es.filter(e => [e.note, e.station, e.place, e.works, e.problem, e.category, e.fuelBrand, TYPES[e.type].name].join(' ').toLowerCase().includes(q));
   es.sort((a, b) => b.date.localeCompare(a.date) || (b.odo || 0) - (a.odo || 0));
-  const chips = [['all', 'Все'], ['fuel', 'Заправки'], ['expense', 'Расходы'], ['service', 'ТО'], ['repair', 'Ремонты']]
+  const chips = [['all', 'Все'], ...(hasLiquid(car()) ? [['fuel', 'Заправки']] : []), ...(canCharge(car()) ? [['charge', 'Зарядки']] : []), ['expense', 'Расходы'], ['service', 'ТО'], ['repair', 'Ремонты']]
     .map(([k, n]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="log-filter" data-f="${k}">${n}</button>`).join('');
   let html = `<div class="chips">${chips}</div>
     <label class="f"><input type="search" id="logSearch" placeholder="Поиск по записям" value="${h(S.logSearch)}"></label>`;
   if (!es.length) return html + '<div class="empty">Записей нет</div>';
-  const fc = Calc.fuelConsumption(carEntries());
+  const pf = perFillAll(consumptions(carEntries()));
   let cur = '';
   for (const e of es) {
     const m = e.date.slice(0, 7);
@@ -605,7 +775,7 @@ function viewLog() {
       const total = Calc.sum(es.filter(x => x.date.startsWith(m)));
       html += `<div class="month-head">${monthName(m)} · ${money(total)}</div>`;
     }
-    html += entryLine(e, fc);
+    html += entryLine(e, pf);
   }
   return html;
 }
@@ -637,31 +807,51 @@ function viewStats() {
   const fuel = es.filter(e => e.type === 'fuel');
   const liters = fuel.reduce((s, e) => s + (e.liters || 0), 0);
   const fuelSum = Calc.sum(fuel);
-  const fc = Calc.fuelConsumption(all);
+  const charges = es.filter(e => e.type === 'charge');
+  const kwh = charges.reduce((s, e) => s + (e.kwh || 0), 0);
+  const cs = consumptions(all);
   const cpk = Calc.costPerKm(es, c);
   const chips = [['month', 'Этот месяц'], ['year', 'Этот год'], ['all', 'Всё время']]
     .map(([k, n]) => `<button class="chip ${p === k ? 'on' : ''}" data-act="stats-period" data-p="${k}">${n}</button>`).join('');
   let html = `<div class="chips">${chips}</div>
     <div class="grid2">
       <div class="kpi"><div class="l">Всего потрачено</div><div class="v">${money(total)}</div></div>
-      <div class="kpi"><div class="l">Цена 1 км</div><div class="v">${cpk ? money(Math.round(cpk * 100) / 100) : '—'}</div></div>
-      <div class="kpi"><div class="l">Топливо</div><div class="v">${fmtNum(liters, 0)} л</div><div class="l">${money(fuelSum)}</div></div>
-      <div class="kpi"><div class="l">Средняя цена литра</div><div class="v">${liters ? money(Math.round(fuelSum / liters * 100) / 100) : '—'}</div></div>
-    </div>`;
+      <div class="kpi"><div class="l">Цена 1 ${U.dl()}</div><div class="v">${costDist(cpk)}</div></div>`;
+  if (hasLiquid(c)) html += `
+      <div class="kpi"><div class="l">Топливо</div><div class="v">${fmtNum(U.v(liters), 0)} ${U.vl()}</div><div class="l">${money(fuelSum)}</div></div>
+      <div class="kpi"><div class="l">Средняя цена ${U.gal() ? 'галлона' : 'литра'}</div><div class="v">${liters ? money(rnd(fuelSum / U.v(liters), 2)) : '—'}</div></div>`;
+  if (canCharge(c)) html += `
+      <div class="kpi"><div class="l">Электричество</div><div class="v">${fmtNum(kwh, 0)} кВт·ч</div><div class="l">${money(Calc.sum(charges))}</div></div>
+      <div class="kpi"><div class="l">Средняя цена кВт·ч</div><div class="v">${kwh ? money(rnd(Calc.sum(charges) / kwh, 2)) : '—'}</div></div>`;
+  html += `</div>`;
   html += `<h2>По категориям</h2><div class="card">${cats.length ? cats.map(([n, v]) => `<div class="catrow"><div class="row"><span class="grow">${h(n)}</span><b>${money(v)}</b></div>
     <div class="bar"><i style="width:${(v / cats[0][1] * 100).toFixed(1)}%"></i></div></div>`).join('') : '<span class="muted">Нет расходов за этот период</span>'}</div>`;
   html += `<h2>Расходы по месяцам</h2><div class="card"><div class="bars">${months.map(m => `<div class="b" title="${h(monthName(m.key))}: ${h(money(m.total))}">
     <i style="height:${(m.total / maxM * 100).toFixed(1)}%"></i><small>${h(shortMonth(m.key))}</small></div>`).join('')}</div>
     <div class="muted" style="margin-top:6px">Последние 12 месяцев, максимум ${money(maxM === 1 ? 0 : maxM)}</div></div>`;
-  const fills = [...fc.perFill.entries()].map(([id, v]) => ({ e: all.find(x => x.id === id), v })).filter(x => x.e).sort((a, b) => a.e.date.localeCompare(b.e.date)).slice(-12);
-  if (fills.length) {
+  for (const x of cs) {
+    const metric = x.electric || (!U.mi() && !U.gal());
+    const val = v => x.electric ? (U.mi() ? v * MI : v) : metric ? v : U.d(100) / U.v(v);
+    const unit = x.electric ? `кВт·ч/100 ${U.dl()}` : metric ? 'л/100 км' : `${U.dl()}/${U.vl()}`;
+    const fills = [...x.perFill.entries()].map(([id, v]) => ({ e: all.find(y => y.id === id), v: val(v) })).filter(f => f.e).sort((a, b) => a.e.date.localeCompare(b.e.date)).slice(-12);
+    if (!fills.length) continue;
     const maxF = Math.max(...fills.map(f => f.v)) * 1.15;
-    html += `<h2>Расход топлива, л/100 км</h2><div class="card"><div class="bars">${fills.map(f => `<div class="b"><i style="height:${(f.v / maxF * 100).toFixed(1)}%"></i><small>${fmtNum(f.v, 1)}</small></div>`).join('')}</div>
-      <div class="muted" style="margin-top:6px">Средний: ${fmtNum(fc.avg, 1)} л/100 км. Считается между заправками до полного бака.</div></div>`;
+    html += `<h2>Расход: ${h(x.label.toLowerCase())}, ${unit}</h2><div class="card"><div class="bars">${fills.map(f => `<div class="b"><i style="height:${(f.v / maxF * 100).toFixed(1)}%"></i><small>${fmtNum(f.v, 1)}</small></div>`).join('')}</div>
+      <div class="muted" style="margin-top:6px">Средний: ${consText(x)}. Считается между ${x.electric ? 'зарядками до 100%' : 'заправками до полного бака'}.</div></div>`;
   }
   if (p === 'all' && c.purchasePrice) {
     const own = total + c.purchasePrice - (c.sold && c.soldPrice ? c.soldPrice : 0);
     html += `<div class="card"><b>Полная стоимость владения</b><div class="muted">покупка + все расходы${c.sold ? ' − продажа' : ''}</div><div class="kpi" style="padding:6px 0 0"><div class="v">${money(own)}</div></div></div>`;
+  }
+  if (S.cars.length > 1) {
+    const rows = S.cars.map(cc => {
+      const ce = S.entries.filter(e => e.carId === cc.id);
+      const pe = ce.filter(e => Calc.inPeriod(e, from, null));
+      const ccs = consumptions(ce, cc);
+      return `<tr class="${cc.id === c.id ? 'cur' : ''}"><td>${h(cc.name)}</td><td>${money(Calc.sum(pe))}</td><td>${costDist(Calc.costPerKm(pe, cc))}</td><td>${ccs.length ? consText(ccs[0]) : '—'}</td></tr>`;
+    }).join('');
+    html += `<h2>Сравнение машин</h2><div class="card" style="overflow-x:auto"><table class="cmp"><tr><th>Машина</th><th>Потрачено</th><th>1 ${U.dl()}</th><th>Расход</th></tr>${rows}</table>
+      <div class="muted" style="margin-top:6px">За выбранный период вверху.</div></div>`;
   }
   return html;
 }
@@ -682,7 +872,8 @@ function viewMore() {
       <button class="btn secondary block" data-act="csv">📊 Таблица расходов для Excel</button>
     </div>
     <h2>Прочее</h2>
-    <button class="list-item" data-act="settings"><span class="ico">⚙️</span><span class="grow t">Настройки: валюта, тема, свои категории</span></button>
+    ${S.settings.tiresEnabled && car() ? '<button class="list-item" data-act="tires"><span class="ico">🛞</span><span class="grow t">Шины</span></button>' : ''}
+    <button class="list-item" data-act="settings"><span class="ico">⚙️</span><span class="grow t">Настройки: валюта, единицы, шины, тема</span></button>
     <div class="muted" style="text-align:center;margin:16px 0">Учёт автомобиля, ${APP_VERSION}<br>Данные хранятся только в этом телефоне</div>`;
 }
 
@@ -729,6 +920,12 @@ document.addEventListener('click', async ev => {
     case 'import-replace': return importApply(true);
     case 'import-merge': return importApply(false);
     case 'settings': return settingsForm();
+    case 'tires': return tiresView();
+    case 'new-tire': return tireForm();
+    case 'edit-tire': return tireForm(S.tires.find(x => x.id === id));
+    case 'mount-tire': return mountForm(S.tires.find(x => x.id === id));
+    case 'unmount-tire': return unmountTire(S.tires.find(x => x.id === id));
+    case 'tire-reminder': return reminderForm({ title: 'Переобувка шин', mode: 'date' });
     case 'photo-clear': {
       const wrap = el.closest('.photo-field');
       wrap.querySelector('input[type=hidden]').value = '';
@@ -750,9 +947,9 @@ $('#carSwitch').addEventListener('click', () => S.cars.length ? carSwitcher() : 
 // ---------- Запуск ----------
 async function start() {
   try {
-    const [cars, entries, reminders, docs, settings] = await Promise.all([
-      DB.getAll('cars'), DB.getAll('entries'), DB.getAll('reminders'), DB.getAll('docs'), DB.getKV('settings', null)]);
-    Object.assign(S, { cars, entries, reminders, docs });
+    const [cars, entries, reminders, docs, tires, settings] = await Promise.all([
+      DB.getAll('cars'), DB.getAll('entries'), DB.getAll('reminders'), DB.getAll('docs'), DB.getAll('tires'), DB.getKV('settings', null)]);
+    Object.assign(S, { cars, entries, reminders, docs, tires });
     if (settings) S.settings = { ...S.settings, ...settings };
     if (!S.cars.find(c => c.id === S.settings.carId)) S.settings.carId = (S.cars.find(c => !c.sold) || S.cars[0] || {}).id || null;
   } catch (e) {
