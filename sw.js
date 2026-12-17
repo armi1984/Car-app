@@ -1,6 +1,7 @@
 // Работа без интернета: файлы приложения сохраняются в телефоне.
 // При наличии интернета всегда берётся свежая версия, поэтому обновления приходят сами.
-const CACHE = 'car-app-v1';
+// Номер должен совпадать с APP_BUILD в app.js
+const CACHE = 'car-app-build-2';
 const FILES = ['./', 'index.html', 'styles.css', 'db.js', 'calc.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 
