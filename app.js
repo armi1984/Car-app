@@ -1,7 +1,9 @@
 // Учёт автомобиля — основной код приложения.
 'use strict';
 
-const APP_VERSION = '1.0.0';
+// Номер сборки: увеличивается на 1 при каждом изменении приложения.
+const APP_BUILD = 2;
+const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
 const TYPES = {
@@ -446,7 +448,7 @@ function showDoc(d) {
 
 // ---------- Экспорт / импорт ----------
 async function exportJSON() {
-  const data = { app: 'car-app', format: 1, appVersion: APP_VERSION, exportedAt: new Date().toISOString(),
+  const data = { app: 'car-app', format: 1, appVersion: APP_VERSION, appBuild: APP_BUILD, exportedAt: new Date().toISOString(),
     cars: S.cars, entries: S.entries, reminders: S.reminders, docs: S.docs,
     settings: { currency: S.settings.currency, theme: S.settings.theme, customCats: S.settings.customCats } };
   const name = `avto-kopiya-${today()}.json`;
@@ -681,7 +683,7 @@ function viewMore() {
     </div>
     <h2>Прочее</h2>
     <button class="list-item" data-act="settings"><span class="ico">⚙️</span><span class="grow t">Настройки: валюта, тема, свои категории</span></button>
-    <div class="muted" style="text-align:center;margin:16px 0">Учёт автомобиля, версия ${APP_VERSION}<br>Данные хранятся только в этом телефоне</div>`;
+    <div class="muted" style="text-align:center;margin:16px 0">Учёт автомобиля, ${APP_VERSION}<br>Данные хранятся только в этом телефоне</div>`;
 }
 
 const VIEWS = { home: viewHome, log: viewLog, reminders: viewReminders, stats: viewStats, more: viewMore };
