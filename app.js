@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 3;
+const APP_BUILD = 5;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -32,7 +32,7 @@ const CURRENCIES = ['₪', '₽', '$', '€', '₴', '₸', 'BYN'];
 // ---------- Состояние ----------
 const S = {
   cars: [], entries: [], reminders: [], docs: [], tires: [],
-  settings: { currency: '₪', theme: 'auto', customCats: [], lastBackup: null, carId: null, distUnit: 'km', volUnit: 'l', tiresEnabled: false },
+  settings: { currency: '₪', theme: 'auto', customCats: [], lastBackup: null, carId: null, distUnit: 'km', volUnit: 'l', tiresEnabled: false, notifications: false },
   tab: 'home', logFilter: 'all', logSearch: '', statsPeriod: 'year',
 };
 
@@ -288,6 +288,28 @@ function carSwitcher() {
     <button class="btn secondary block" data-act="close">Закрыть</button>`);
 }
 
+// ---------- Пробег по фото ----------
+function ocrBlock() {
+  return `<div class="ocr"><label class="btn secondary small">📷 Пробег по фото<input type="file" accept="image/*" capture="environment" data-ocr class="hidden"></label>
+    <div class="ocr-out hint" style="margin:6px 2px 10px"></div></div>`;
+}
+
+async function runOcr(input) {
+  const out = input.closest('.ocr').querySelector('.ocr-out');
+  const file = input.files && input.files[0];
+  if (!file) return;
+  out.textContent = 'Распознаю цифры… В первый раз дольше: загружается модуль распознавания.';
+  try {
+    const res = await OdoOCR.read(file, odoNow() ? U.d(odoNow()) : null);
+    out.innerHTML = res.length
+      ? `Нажмите на правильное число:<div class="chips">${res.map(v => `<button type="button" class="chip" data-act="ocr-pick" data-v="${v}">${fmtNum(v)}</button>`).join('')}</div>`
+      : 'Не удалось разобрать цифры. Снимите ближе и ровнее, без бликов, или введите пробег вручную.';
+  } catch (e) {
+    out.textContent = `Не получилось распознать: ${e.message}. Введите пробег вручную.`;
+  }
+  input.value = '';
+}
+
 // ---------- Записи ----------
 function entryForm(type, e) {
   const isNew = !e;
@@ -295,7 +317,7 @@ function entryForm(type, e) {
   const date = e.date || today();
   const odoPh = odoNow() ? `сейчас ${fmtNum(U.d(odoNow()))}` : '';
   const c = car();
-  let inner = `<div class="two">${field('date', 'Дата', date, { type: 'date' })}${field('odo', `Пробег, ${U.dl()}`, dispD(e.odo), { type: 'number', placeholder: odoPh })}</div>`;
+  let inner = `<div class="two">${field('date', 'Дата', date, { type: 'date' })}${field('odo', `Пробег, ${U.dl()}`, dispD(e.odo), { type: 'number', placeholder: odoPh })}</div>${ocrBlock()}`;
   if (type === 'charge') {
     inner += `<div class="two">${field('kwh', 'кВт·ч', e.kwh, { type: 'number' })}${field('price', 'Цена за кВт·ч', e.price, { type: 'number' })}</div>
       ${field('amount', 'Сумма', e.amount, { type: 'number', placeholder: 'посчитается сама' })}
@@ -363,7 +385,7 @@ function entryForm(type, e) {
 
 function odoForm() {
   const c = car();
-  sheetForm('Обновить пробег', `${field('odo', `Пробег сейчас, ${U.dl()}`, '', { type: 'number', placeholder: odoNow() ? `было ${fmtNum(U.d(odoNow()))}` : '', required: true })}`, {
+  sheetForm('Обновить пробег', `${field('odo', `Пробег сейчас, ${U.dl()}`, '', { type: 'number', placeholder: odoNow() ? `было ${fmtNum(U.d(odoNow()))}` : '', required: true })}${ocrBlock()}`, {
     onSubmit: async d => {
       const v = num(d.odo);
       if (!v) { toast('Введите пробег'); return false; }
@@ -692,11 +714,16 @@ function settingsForm() {
     ${field('distUnit', 'Расстояние', S.settings.distUnit, { type: 'select', options: [['km', 'Километры'], ['mi', 'Мили']] })}
     ${field('volUnit', 'Объём топлива', S.settings.volUnit, { type: 'select', options: [['l', 'Литры'], ['gal', 'Галлоны (США)']] })}
     <label class="check"><input type="checkbox" name="tiresEnabled" ${S.settings.tiresEnabled ? 'checked' : ''}> Раздел «Шины»</label>
+    <label class="check"><input type="checkbox" name="notifications" ${S.settings.notifications ? 'checked' : ''}> Уведомления на телефоне</label>
+    <div class="hint">Телефон сам проверяет сроки примерно раз в день и присылает уведомление: о ТО, документах и других напоминаниях. Работает, если приложение установлено на главный экран.</div>
+    ${S.settings.notifications ? '<button type="button" class="btn secondary small" data-act="test-notify">Прислать проверочное уведомление</button><div style="height:10px"></div>' : ''}
     ${field('customCats', 'Свои категории расходов (через запятую)', S.settings.customCats.join(', '), { placeholder: 'Например: Детское кресло, Видеорегистратор' })}
   `, {
     onSubmit: async d => {
       S.settings.currency = d.currency; S.settings.theme = d.theme;
       S.settings.distUnit = d.distUnit; S.settings.volUnit = d.volUnit; S.settings.tiresEnabled = !!d.tiresEnabled;
+      if (d.notifications && !S.settings.notifications) S.settings.notifications = await enableNotifications();
+      else if (!d.notifications && S.settings.notifications) { S.settings.notifications = false; await disableNotifications(); }
       S.settings.customCats = d.customCats.split(',').map(s => s.trim()).filter(Boolean);
       await saveSettings(); applyTheme(); toast('Сохранено');
     },
@@ -707,6 +734,34 @@ function applyTheme() {
   const t = S.settings.theme;
   if (t === 'auto') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.setAttribute('data-theme', t);
+}
+
+// ---------- Уведомления ----------
+async function enableNotifications() {
+  if (!('Notification' in window) || !('serviceWorker' in navigator)) { toast('Этот браузер не умеет показывать уведомления'); return false; }
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') { toast('Уведомления запрещены. Разрешите их в настройках Chrome для этого сайта'); return false; }
+  await registerPeriodic();
+  return true;
+}
+
+async function registerPeriodic() {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if ('periodicSync' in reg) await reg.periodicSync.register('check-reminders', { minInterval: 12 * 3600 * 1000 });
+  } catch (e) { /* фоновая проверка доступна только установленному приложению */ }
+}
+
+async function disableNotifications() {
+  try { const reg = await navigator.serviceWorker.ready; if ('periodicSync' in reg) await reg.periodicSync.unregister('check-reminders'); } catch (e) { /* ничего */ }
+}
+
+async function testNotification() {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return toast('Сначала разрешите уведомления');
+  const reg = await navigator.serviceWorker.ready;
+  const n = await Notify.check(today(), (t, o) => reg.showNotification(t, o), true);
+  if (!n) await reg.showNotification('Учёт автомобиля', { body: 'Уведомления работают. Сейчас срочных дел нет.', icon: 'icons/icon-192.png', tag: 'car-test' });
+  toast('Уведомление отправлено');
 }
 
 // ---------- Экраны ----------
@@ -920,6 +975,12 @@ document.addEventListener('click', async ev => {
     case 'import-replace': return importApply(true);
     case 'import-merge': return importApply(false);
     case 'settings': return settingsForm();
+    case 'test-notify': return testNotification();
+    case 'ocr-pick': {
+      el.closest('form').querySelector('[name=odo]').value = el.dataset.v;
+      el.closest('.ocr-out').textContent = `Подставлено ${fmtNum(Number(el.dataset.v))}. Проверьте число.`;
+      return;
+    }
     case 'tires': return tiresView();
     case 'new-tire': return tireForm();
     case 'edit-tire': return tireForm(S.tires.find(x => x.id === id));
@@ -938,6 +999,7 @@ document.addEventListener('click', async ev => {
 });
 
 document.addEventListener('change', ev => {
+  if (ev.target.matches('[data-ocr]')) return runOcr(ev.target);
   if (ev.target.id === 'importFile' && ev.target.files[0]) importStart(ev.target.files[0]);
 });
 
@@ -958,6 +1020,7 @@ async function start() {
   }
   applyTheme();
   render();
+  if (S.settings.notifications && 'serviceWorker' in navigator) registerPeriodic();
   // Просим браузер не удалять данные при нехватке места
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
