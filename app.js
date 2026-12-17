@@ -2,13 +2,14 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 5;
+const APP_BUILD = 6;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
 const TYPES = {
   fuel: { ico: '⛽', name: 'Заправка' },
   charge: { ico: '🔌', name: 'Зарядка' },
+  trip: { ico: '🧭', name: 'Поездка' },
   expense: { ico: '💳', name: 'Расход' },
   service: { ico: '🛠️', name: 'ТО' },
   repair: { ico: '🔧', name: 'Ремонт' },
@@ -317,8 +318,18 @@ function entryForm(type, e) {
   const date = e.date || today();
   const odoPh = odoNow() ? `сейчас ${fmtNum(U.d(odoNow()))}` : '';
   const c = car();
-  let inner = `<div class="two">${field('date', 'Дата', date, { type: 'date' })}${field('odo', `Пробег, ${U.dl()}`, dispD(e.odo), { type: 'number', placeholder: odoPh })}</div>${ocrBlock()}`;
-  if (type === 'charge') {
+  let inner = `<div class="two">${field('date', 'Дата', date, { type: 'date' })}${field('odo', type === 'trip' ? `Одометр в конце, ${U.dl()}` : `Пробег, ${U.dl()}`, dispD(e.odo), { type: 'number', placeholder: odoPh })}</div>${ocrBlock()}`;
+  if (type === 'trip') {
+    const start = e.startOdo != null ? e.startOdo : (odoNow() || null);
+    inner += `${field('startOdo', `Одометр в начале, ${U.dl()}`, dispD(start), { type: 'number' })}
+      <div class="hint">Подставлен последний известный пробег. Если нужно, исправьте.</div>
+      <div class="card"><div>Пройдено: <b id="tripDist">—</b></div>
+        <label class="f" style="margin:10px 0 4px"><span>Сколько ехали по городу: двигайте ползунок</span><input type="range" min="0" max="100" step="5" name="cityPct" value="${e.cityPct != null ? e.cityPct : 50}"></label>
+        <div class="row muted" style="font-size:12px;margin:-2px 2px 8px"><span class="grow">🛣️ вся по трассе</span><span>вся по городу 🏙️</span></div>
+        <div class="two">${field('cityKm', `Город, ${U.dl()}`, dispD(e.cityKm), { type: 'number' })}${field('hwKm', `Трасса, ${U.dl()}`, dispD(e.hwKm), { type: 'number' })}</div>
+      </div>
+      ${field('purpose', 'Куда / зачем', e.purpose, { placeholder: 'Например: на работу, на дачу' })}`;
+  } else if (type === 'charge') {
     inner += `<div class="two">${field('kwh', 'кВт·ч', e.kwh, { type: 'number' })}${field('price', 'Цена за кВт·ч', e.price, { type: 'number' })}</div>
       ${field('amount', 'Сумма', e.amount, { type: 'number', placeholder: 'посчитается сама' })}
       <div class="hint">Заполните любые два поля из трёх, третье посчитается само. Бесплатная зарядка: цена 0.</div>
@@ -354,7 +365,14 @@ function entryForm(type, e) {
   sheetForm(`${TYPES[type].ico} ${isNew ? 'Новая запись: ' : ''}${TYPES[type].name}`, inner, {
     onSubmit: async d => {
       const o = { ...e, id: e.id || uid(), carId: e.carId || S.settings.carId, type, date: d.date || today(), odo: keepD(e.odo, num(d.odo)), note: d.note, photo: d.photo || null };
-      if (type === 'charge') {
+      if (type === 'trip') {
+        const start = keepD(e.startOdo, num(d.startOdo));
+        if (o.odo == null || start == null || o.odo <= start) { toast('Одометр в конце должен быть больше, чем в начале'); return false; }
+        const dist = o.odo - start;
+        let city = keepD(e.cityKm, num(d.cityKm));
+        city = city == null ? dist * (num(d.cityPct) || 0) / 100 : Math.max(0, Math.min(dist, city));
+        Object.assign(o, { startOdo: start, distance: rnd(dist, 1), cityKm: rnd(city, 1), hwKm: rnd(dist - city, 1), cityPct: num(d.cityPct), purpose: d.purpose, amount: 0 });
+      } else if (type === 'charge') {
         const [q, p, a] = triple(num(d.kwh), num(d.price), num(d.amount));
         if (a == null) { toast('Заполните хотя бы кВт·ч и цену или сумму'); return false; }
         Object.assign(o, { kwh: q, price: p, amount: a, full: !!d.full, station: d.station });
@@ -381,6 +399,28 @@ function entryForm(type, e) {
     },
     onDelete: isNew ? null : () => remove('entries', e.id),
   });
+  if (type === 'trip') bindTrip(isNew);
+}
+
+// Ползунок «город / трасса» и поля с километрами связаны между собой
+function bindTrip(isNew) {
+  const f = $('#sf'), g = n => f.querySelector(`[name=${n}]`);
+  const dist = () => { const a = num(g('startOdo').value), b = num(g('odo').value); return a != null && b != null && b > a ? b - a : null; };
+  const showDist = () => { const d = dist(); $('#tripDist').textContent = d ? `${fmtNum(d)} ${U.dl()}` : 'введите одометр в конце'; return d; };
+  const fromSlider = () => { const d = showDist(); if (d) { const c = Math.round(d * g('cityPct').value / 100); g('cityKm').value = c; g('hwKm').value = d - c; } };
+  const fromField = (own, other, ownIsCity) => {
+    const d = showDist(), v = num(g(own).value);
+    if (!d || v == null) return;
+    const x = Math.max(0, Math.min(d, v));
+    g(other).value = rnd(d - x, 1);
+    g('cityPct').value = Math.round((ownIsCity ? x : d - x) / d * 100);
+  };
+  g('cityPct').addEventListener('input', fromSlider);
+  g('odo').addEventListener('input', fromSlider);
+  g('startOdo').addEventListener('input', fromSlider);
+  g('cityKm').addEventListener('input', () => fromField('cityKm', 'hwKm', true));
+  g('hwKm').addEventListener('input', () => fromField('hwKm', 'cityKm', false));
+  if (isNew) fromSlider(); else showDist();
 }
 
 function odoForm() {
@@ -401,6 +441,7 @@ function entryLine(e, pf) {
   if (e.type === 'fuel') { title = `${e.fuelKind === 'gas' ? 'Газ' : 'Заправка'}${e.liters ? ` ${vol(e.liters)}` : ''}`; if (pf && pf.has(e.id)) sub.push(pf.get(e.id)); if (e.station) sub.push(e.station); }
   if (e.type === 'charge') { title = `Зарядка${e.kwh ? ` ${fmtNum(e.kwh, 1)} кВт·ч` : ''}`; if (pf && pf.has(e.id)) sub.push(pf.get(e.id)); if (e.station) sub.push(e.station); }
   if (e.type === 'expense') title = e.category || 'Расход';
+  if (e.type === 'trip') { title = `Поездка ${km(e.distance)}`; if (e.purpose) sub.push(e.purpose); sub.push(`город ${km(e.cityKm)}, трасса ${km(e.hwKm)}`); }
   if (e.type === 'service') { if (e.works) sub.push(e.works.split('\n')[0]); }
   if (e.type === 'repair') { if (e.problem) title = `Ремонт: ${e.problem}`; }
   if (e.odo) sub.unshift(km(e.odo));
@@ -409,13 +450,14 @@ function entryLine(e, pf) {
   return `<button class="list-item" data-act="edit-entry" data-id="${e.id}">
     <span class="ico">${t.ico}</span>
     <span class="grow"><div class="t">${h(title)}${e.photo ? ' 📷' : ''}</div><div class="s">${h(sub.join(' · '))}</div></span>
-    <span class="amt">${money(e.amount)}</span></button>`;
+    <span class="amt">${e.type === 'trip' ? '' : money(e.amount)}</span></button>`;
 }
 
 function addMenu() {
   const c = car();
   if (!c) return carForm();
   const items = [];
+  items.push(['trip', '🧭', 'Поездка']);
   if (hasLiquid(c)) items.push(['fuel', '⛽', 'Заправка']);
   if (canCharge(c)) items.push(['charge', '🔌', 'Зарядка']);
   items.push(['expense', '💳', 'Расход'], ['service', '🛠️', 'ТО'], ['repair', '🔧', 'Ремонт']);
@@ -659,7 +701,7 @@ function exportCSV() {
   const rows = [...S.entries].sort((a, b) => a.date < b.date ? -1 : 1).map(e => [carName(e.carId), fmtDate(e.date), TYPES[e.type].name, entryCat(e), e.odo != null ? rnd(U.d(e.odo), 0) : null,
     e.type === 'charge' ? e.kwh : e.liters != null ? rnd(U.v(e.liters), 2) : null, e.type === 'charge' ? 'кВт·ч' : e.type === 'fuel' ? U.vl() : '',
     e.type === 'charge' ? e.price : e.price != null ? rnd(U.pv(e.price), 3) : null, e.amount,
-    e.station || e.place || '', [e.problem, e.works].filter(Boolean).join(': '), e.note].map(v => typeof v === 'number' ? String(v).replace('.', ',') : v).map(q).join(';'));
+    e.station || e.place || '', [e.problem, e.works, e.purpose, e.type === 'trip' ? `город ${rnd(U.d(e.cityKm || 0), 0)}, трасса ${rnd(U.d(e.hwKm || 0), 0)} ${U.dl()}` : ''].filter(Boolean).join(': '), e.note].map(v => typeof v === 'number' ? String(v).replace('.', ',') : v).map(q).join(';'));
   const csv = '\ufeff' + [cols.join(';'), ...rows].join('\r\n');
   shareOrDownload(new Blob([csv], { type: 'text/csv' }), `avto-rashody-${today()}.csv`);
 }
@@ -814,9 +856,9 @@ function viewLog() {
   if (!car()) return viewWelcome();
   const f = S.logFilter, q = S.logSearch.toLowerCase();
   let es = carEntries().filter(e => f === 'all' || e.type === f);
-  if (q) es = es.filter(e => [e.note, e.station, e.place, e.works, e.problem, e.category, e.fuelBrand, TYPES[e.type].name].join(' ').toLowerCase().includes(q));
+  if (q) es = es.filter(e => [e.note, e.station, e.place, e.works, e.problem, e.category, e.fuelBrand, e.purpose, TYPES[e.type].name].join(' ').toLowerCase().includes(q));
   es.sort((a, b) => b.date.localeCompare(a.date) || (b.odo || 0) - (a.odo || 0));
-  const chips = [['all', 'Все'], ...(hasLiquid(car()) ? [['fuel', 'Заправки']] : []), ...(canCharge(car()) ? [['charge', 'Зарядки']] : []), ['expense', 'Расходы'], ['service', 'ТО'], ['repair', 'Ремонты']]
+  const chips = [['all', 'Все'], ...(hasLiquid(car()) ? [['fuel', 'Заправки']] : []), ...(canCharge(car()) ? [['charge', 'Зарядки']] : []), ['expense', 'Расходы'], ['service', 'ТО'], ['repair', 'Ремонты'], ...(carEntries().some(e => e.type === 'trip') ? [['trip', 'Поездки']] : [])]
     .map(([k, n]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="log-filter" data-f="${k}">${n}</button>`).join('');
   let html = `<div class="chips">${chips}</div>
     <label class="f"><input type="search" id="logSearch" placeholder="Поиск по записям" value="${h(S.logSearch)}"></label>`;
@@ -879,6 +921,14 @@ function viewStats() {
       <div class="kpi"><div class="l">Электричество</div><div class="v">${fmtNum(kwh, 0)} кВт·ч</div><div class="l">${money(Calc.sum(charges))}</div></div>
       <div class="kpi"><div class="l">Средняя цена кВт·ч</div><div class="v">${kwh ? money(rnd(Calc.sum(charges) / kwh, 2)) : '—'}</div></div>`;
   html += `</div>`;
+  const trips = es.filter(e => e.type === 'trip');
+  if (trips.length) {
+    const tot = trips.reduce((a, e) => a + (e.distance || 0), 0), city = trips.reduce((a, e) => a + (e.cityKm || 0), 0);
+    const pc = tot ? Math.round(city / tot * 100) : 0;
+    html += `<h2>Поездки</h2><div class="card"><div class="row"><span class="grow">Поездок: <b>${trips.length}</b></span><span>всего <b>${km(tot)}</b></span></div>
+      <div class="split"><i style="width:${pc}%"></i><i style="width:${100 - pc}%;background:#94a3b8"></i></div>
+      <div class="row muted"><span class="grow">🏙️ Город: ${km(city)} (${pc}%)</span><span>🛣️ Трасса: ${km(tot - city)} (${100 - pc}%)</span></div></div>`;
+  }
   html += `<h2>По категориям</h2><div class="card">${cats.length ? cats.map(([n, v]) => `<div class="catrow"><div class="row"><span class="grow">${h(n)}</span><b>${money(v)}</b></div>
     <div class="bar"><i style="width:${(v / cats[0][1] * 100).toFixed(1)}%"></i></div></div>`).join('') : '<span class="muted">Нет расходов за этот период</span>'}</div>`;
   html += `<h2>Расходы по месяцам</h2><div class="card"><div class="bars">${months.map(m => `<div class="b" title="${h(monthName(m.key))}: ${h(money(m.total))}">
@@ -977,7 +1027,9 @@ document.addEventListener('click', async ev => {
     case 'settings': return settingsForm();
     case 'test-notify': return testNotification();
     case 'ocr-pick': {
-      el.closest('form').querySelector('[name=odo]').value = el.dataset.v;
+      const odoField = el.closest('form').querySelector('[name=odo]');
+      odoField.value = el.dataset.v;
+      odoField.dispatchEvent(new Event('input', { bubbles: true }));
       el.closest('.ocr-out').textContent = `Подставлено ${fmtNum(Number(el.dataset.v))}. Проверьте число.`;
       return;
     }
