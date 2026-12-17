@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 3;
+const APP_BUILD = 4;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -32,7 +32,7 @@ const CURRENCIES = ['₪', '₽', '$', '€', '₴', '₸', 'BYN'];
 // ---------- Состояние ----------
 const S = {
   cars: [], entries: [], reminders: [], docs: [], tires: [],
-  settings: { currency: '₪', theme: 'auto', customCats: [], lastBackup: null, carId: null, distUnit: 'km', volUnit: 'l', tiresEnabled: false },
+  settings: { currency: '₪', theme: 'auto', customCats: [], lastBackup: null, carId: null, distUnit: 'km', volUnit: 'l', tiresEnabled: false, notifications: false },
   tab: 'home', logFilter: 'all', logSearch: '', statsPeriod: 'year',
 };
 
@@ -692,11 +692,16 @@ function settingsForm() {
     ${field('distUnit', 'Расстояние', S.settings.distUnit, { type: 'select', options: [['km', 'Километры'], ['mi', 'Мили']] })}
     ${field('volUnit', 'Объём топлива', S.settings.volUnit, { type: 'select', options: [['l', 'Литры'], ['gal', 'Галлоны (США)']] })}
     <label class="check"><input type="checkbox" name="tiresEnabled" ${S.settings.tiresEnabled ? 'checked' : ''}> Раздел «Шины»</label>
+    <label class="check"><input type="checkbox" name="notifications" ${S.settings.notifications ? 'checked' : ''}> Уведомления на телефоне</label>
+    <div class="hint">Телефон сам проверяет сроки примерно раз в день и присылает уведомление: о ТО, документах и других напоминаниях. Работает, если приложение установлено на главный экран.</div>
+    ${S.settings.notifications ? '<button type="button" class="btn secondary small" data-act="test-notify">Прислать проверочное уведомление</button><div style="height:10px"></div>' : ''}
     ${field('customCats', 'Свои категории расходов (через запятую)', S.settings.customCats.join(', '), { placeholder: 'Например: Детское кресло, Видеорегистратор' })}
   `, {
     onSubmit: async d => {
       S.settings.currency = d.currency; S.settings.theme = d.theme;
       S.settings.distUnit = d.distUnit; S.settings.volUnit = d.volUnit; S.settings.tiresEnabled = !!d.tiresEnabled;
+      if (d.notifications && !S.settings.notifications) S.settings.notifications = await enableNotifications();
+      else if (!d.notifications && S.settings.notifications) { S.settings.notifications = false; await disableNotifications(); }
       S.settings.customCats = d.customCats.split(',').map(s => s.trim()).filter(Boolean);
       await saveSettings(); applyTheme(); toast('Сохранено');
     },
@@ -707,6 +712,34 @@ function applyTheme() {
   const t = S.settings.theme;
   if (t === 'auto') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.setAttribute('data-theme', t);
+}
+
+// ---------- Уведомления ----------
+async function enableNotifications() {
+  if (!('Notification' in window) || !('serviceWorker' in navigator)) { toast('Этот браузер не умеет показывать уведомления'); return false; }
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') { toast('Уведомления запрещены. Разрешите их в настройках Chrome для этого сайта'); return false; }
+  await registerPeriodic();
+  return true;
+}
+
+async function registerPeriodic() {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if ('periodicSync' in reg) await reg.periodicSync.register('check-reminders', { minInterval: 12 * 3600 * 1000 });
+  } catch (e) { /* фоновая проверка доступна только установленному приложению */ }
+}
+
+async function disableNotifications() {
+  try { const reg = await navigator.serviceWorker.ready; if ('periodicSync' in reg) await reg.periodicSync.unregister('check-reminders'); } catch (e) { /* ничего */ }
+}
+
+async function testNotification() {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return toast('Сначала разрешите уведомления');
+  const reg = await navigator.serviceWorker.ready;
+  const n = await Notify.check(today(), (t, o) => reg.showNotification(t, o), true);
+  if (!n) await reg.showNotification('Учёт автомобиля', { body: 'Уведомления работают. Сейчас срочных дел нет.', icon: 'icons/icon-192.png', tag: 'car-test' });
+  toast('Уведомление отправлено');
 }
 
 // ---------- Экраны ----------
@@ -920,6 +953,7 @@ document.addEventListener('click', async ev => {
     case 'import-replace': return importApply(true);
     case 'import-merge': return importApply(false);
     case 'settings': return settingsForm();
+    case 'test-notify': return testNotification();
     case 'tires': return tiresView();
     case 'new-tire': return tireForm();
     case 'edit-tire': return tireForm(S.tires.find(x => x.id === id));
@@ -958,6 +992,7 @@ async function start() {
   }
   applyTheme();
   render();
+  if (S.settings.notifications && 'serviceWorker' in navigator) registerPeriodic();
   // Просим браузер не удалять данные при нехватке места
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
