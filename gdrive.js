@@ -1,7 +1,8 @@
 // Копия данных в Google Диск пользователя. Доступ только к файлам, которые создало это приложение (drive.file).
 const GDrive = (() => {
-  // Client ID из Google Cloud (это не пароль). Пока пусто — функция скрыта.
-  const CLIENT_ID = '';
+  // Client ID из Google Cloud: «паспорт» приложения для Google (это не пароль).
+  // Диск у каждого пользователя свой: он сам выбирает аккаунт при входе.
+  const CLIENT_ID = '231112593126-il6b2ht0oq8jtsv6ch2aq2jk2gorhal1.apps.googleusercontent.com';
   const SCOPE = 'https://www.googleapis.com/auth/drive.file';
   const API = 'https://www.googleapis.com/drive/v3';
   const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -25,20 +26,28 @@ const GDrive = (() => {
     return gisP;
   }
 
-  function signIn() {
-    if (hasToken()) return Promise.resolve(token);
+  // choose: показать выбор аккаунта; hint: email аккаунта, выбранного раньше
+  function signIn(opts = {}) {
+    if (hasToken() && !opts.choose) return Promise.resolve(token);
     if (!(window.google && google.accounts && google.accounts.oauth2)) { preload(); return Promise.reject(new Error('вход Google ещё загружается, нажмите ещё раз через пару секунд')); }
     return new Promise((res, rej) => {
       const client = google.accounts.oauth2.initTokenClient({
         client_id: CLIENT_ID, scope: SCOPE,
+        ...(opts.hint && !opts.choose ? { login_hint: opts.hint } : {}),
         callback: r => {
           if (r.error) return rej(new Error(r.error === 'access_denied' ? 'доступ не разрешён' : r.error));
           token = r.access_token; tokenExp = Date.now() + (Number(r.expires_in) || 3600) * 1000; res(token);
         },
         error_callback: e => rej(new Error(e && e.type === 'popup_closed' ? 'окно входа закрыто' : 'не удалось войти в Google')),
       });
-      client.requestAccessToken({ prompt: '' });
+      client.requestAccessToken({ prompt: opts.choose || !opts.hint ? 'select_account' : '' });
     });
+  }
+
+  // Выйти, чтобы потом выбрать другой аккаунт
+  function signOut() {
+    if (token && window.google && google.accounts && google.accounts.oauth2) { try { google.accounts.oauth2.revoke(token, () => {}); } catch (e) {} }
+    token = null; tokenExp = 0;
   }
 
   async function call(url, opts = {}) {
@@ -83,6 +92,12 @@ const GDrive = (() => {
     if (!(await find(monthly, parent)).length) await create(monthly, parent, text);
   }
 
+  // Email аккаунта, в чей Диск сохраняем
+  async function account() {
+    const r = await call(`${API}/about?fields=user(emailAddress)`);
+    return ((await r.json()).user || {}).emailAddress || null;
+  }
+
   async function load() {
     const parent = await folderId();
     const main = await find(MAIN, parent);
@@ -91,5 +106,5 @@ const GDrive = (() => {
     return r.json();
   }
 
-  return { configured, hasToken, preload, signIn, save, load, FOLDER };
+  return { configured, hasToken, preload, signIn, signOut, account, save, load, FOLDER };
 })();

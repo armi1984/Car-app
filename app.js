@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 7;
+const APP_BUILD = 8;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -33,7 +33,7 @@ const CURRENCIES = ['₪', '₽', '$', '€', '₴', '₸', 'BYN'];
 // ---------- Состояние ----------
 const S = {
   cars: [], entries: [], reminders: [], docs: [], tires: [],
-  settings: { currency: '₪', theme: 'auto', customCats: [], lastBackup: null, carId: null, distUnit: 'km', volUnit: 'l', tiresEnabled: false, notifications: false, driveEnabled: false, lastDrive: null, lastChange: null },
+  settings: { currency: '₪', theme: 'auto', customCats: [], lastBackup: null, carId: null, distUnit: 'km', volUnit: 'l', tiresEnabled: false, notifications: false, driveEnabled: false, driveAccount: null, lastDrive: null, lastChange: null },
   tab: 'home', logFilter: 'all', logSearch: '', statsPeriod: 'year',
 };
 
@@ -749,9 +749,30 @@ function showImport(data) {
 }
 
 // ---------- Google Диск ----------
+// Вход: в первый раз пользователь сам выбирает аккаунт, потом используется тот же
+async function driveLogin(choose) {
+  await GDrive.signIn({ choose, hint: S.settings.driveAccount });
+  try {
+    const email = await GDrive.account();
+    if (email && email !== S.settings.driveAccount) {
+      if (S.settings.driveAccount) S.settings.lastDrive = null; // другой Диск: копии там ещё нет
+      S.settings.driveAccount = email; await saveSettings();
+    }
+  } catch (e) { /* email не обязателен */ }
+}
+
+async function driveSwitch() {
+  GDrive.signOut();
+  try {
+    await driveLogin(true);
+    toast(`Google Диск: ${S.settings.driveAccount || 'аккаунт выбран'}`);
+  } catch (e) { toast(`Не удалось: ${e.message}`); }
+  render();
+}
+
 async function driveSave(silent) {
   try {
-    if (!silent) { await GDrive.signIn(); toast('Сохраняю в Google Диск…'); }
+    if (!silent) { await driveLogin(false); toast('Сохраняю в Google Диск…'); }
     await GDrive.save(backupData(), today());
     S.settings.lastDrive = new Date().toISOString();
     S.settings.lastBackup = today();
@@ -764,7 +785,7 @@ async function driveSave(silent) {
 
 async function driveLoad() {
   try {
-    await GDrive.signIn();
+    await driveLogin(false);
     toast('Загружаю из Google Диска…');
     const data = await GDrive.load();
     if (!data) return toast('В Google Диске пока нет копии');
@@ -809,7 +830,7 @@ function settingsForm() {
     ${field('volUnit', 'Объём топлива', S.settings.volUnit, { type: 'select', options: [['l', 'Литры'], ['gal', 'Галлоны (США)']] })}
     <label class="check"><input type="checkbox" name="tiresEnabled" ${S.settings.tiresEnabled ? 'checked' : ''}> Раздел «Шины»</label>
     ${GDrive.configured() ? `<label class="check"><input type="checkbox" name="driveEnabled" ${S.settings.driveEnabled ? 'checked' : ''}> Копия в Google Диск</label>
-      <div class="hint">При открытии приложения, если пора, появится кнопка сохранить копию. После неё все изменения сохраняются в Диск сами, пока приложение открыто.</div>` : ''}
+      <div class="hint">Копия сохраняется в ваш собственный Google Диск: при первом сохранении выберите свой аккаунт. При открытии приложения, если пора, появится кнопка сохранить копию. После неё все изменения сохраняются в Диск сами, пока приложение открыто.</div>` : ''}
     <label class="check"><input type="checkbox" name="notifications" ${S.settings.notifications ? 'checked' : ''}> Уведомления на телефоне</label>
     <div class="hint">Телефон сам проверяет сроки примерно раз в день и присылает уведомление: о ТО, документах и других напоминаниях. Работает, если приложение установлено на главный экран.</div>
     ${S.settings.notifications ? '<button type="button" class="btn secondary small" data-act="test-notify">Прислать проверочное уведомление</button><div style="height:10px"></div>' : ''}
@@ -1034,9 +1055,11 @@ function viewMore() {
       <button class="btn secondary block" data-act="import">📥 Загрузить копию из файла</button>
       <div class="hint" style="margin-top:6px">На новом телефоне: установите приложение и загрузите сюда этот файл.</div>
       <button class="btn secondary block" data-act="csv">📊 Таблица расходов для Excel</button>
-      ${S.settings.driveEnabled && GDrive.configured() ? `<div class="muted" style="margin-top:12px">Google Диск: ${S.settings.lastDrive ? `последняя копия ${fmtDate(S.settings.lastDrive.slice(0, 10))}` : 'копии ещё нет'}</div>
+      ${S.settings.driveEnabled && GDrive.configured() ? `<div class="muted" style="margin-top:12px">Аккаунт Google: ${S.settings.driveAccount ? h(S.settings.driveAccount) : 'выберите при первом сохранении'}</div>
+        <div class="muted">Google Диск: ${S.settings.lastDrive ? `последняя копия ${fmtDate(S.settings.lastDrive.slice(0, 10))}` : 'копии ещё нет'}</div>
         <button class="btn block" data-act="drive-save">☁️ Сохранить в Google Диск</button>
-        <button class="btn secondary block" data-act="drive-load">☁️ Загрузить из Google Диска</button>` : ''}
+        <button class="btn secondary block" data-act="drive-load">☁️ Загрузить из Google Диска</button>
+        <button class="btn secondary block" data-act="drive-switch">🔄 ${S.settings.driveAccount ? 'Сменить аккаунт Google' : 'Выбрать аккаунт Google'}</button>` : ''}
     </div>
     <h2>Прочее</h2>
     ${S.settings.tiresEnabled && car() ? '<button class="list-item" data-act="tires"><span class="ico">🛞</span><span class="grow t">Шины</span></button>' : ''}
@@ -1090,6 +1113,7 @@ document.addEventListener('click', async ev => {
     case 'test-notify': return testNotification();
     case 'drive-save': return driveSave(false);
     case 'drive-load': return driveLoad();
+    case 'drive-switch': return driveSwitch();
     case 'ocr-pick': {
       const odoField = el.closest('form').querySelector('[name=odo]');
       odoField.value = el.dataset.v;
