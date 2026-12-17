@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 4;
+const APP_BUILD = 5;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -288,6 +288,28 @@ function carSwitcher() {
     <button class="btn secondary block" data-act="close">Закрыть</button>`);
 }
 
+// ---------- Пробег по фото ----------
+function ocrBlock() {
+  return `<div class="ocr"><label class="btn secondary small">📷 Пробег по фото<input type="file" accept="image/*" capture="environment" data-ocr class="hidden"></label>
+    <div class="ocr-out hint" style="margin:6px 2px 10px"></div></div>`;
+}
+
+async function runOcr(input) {
+  const out = input.closest('.ocr').querySelector('.ocr-out');
+  const file = input.files && input.files[0];
+  if (!file) return;
+  out.textContent = 'Распознаю цифры… В первый раз дольше: загружается модуль распознавания.';
+  try {
+    const res = await OdoOCR.read(file, odoNow() ? U.d(odoNow()) : null);
+    out.innerHTML = res.length
+      ? `Нажмите на правильное число:<div class="chips">${res.map(v => `<button type="button" class="chip" data-act="ocr-pick" data-v="${v}">${fmtNum(v)}</button>`).join('')}</div>`
+      : 'Не удалось разобрать цифры. Снимите ближе и ровнее, без бликов, или введите пробег вручную.';
+  } catch (e) {
+    out.textContent = `Не получилось распознать: ${e.message}. Введите пробег вручную.`;
+  }
+  input.value = '';
+}
+
 // ---------- Записи ----------
 function entryForm(type, e) {
   const isNew = !e;
@@ -295,7 +317,7 @@ function entryForm(type, e) {
   const date = e.date || today();
   const odoPh = odoNow() ? `сейчас ${fmtNum(U.d(odoNow()))}` : '';
   const c = car();
-  let inner = `<div class="two">${field('date', 'Дата', date, { type: 'date' })}${field('odo', `Пробег, ${U.dl()}`, dispD(e.odo), { type: 'number', placeholder: odoPh })}</div>`;
+  let inner = `<div class="two">${field('date', 'Дата', date, { type: 'date' })}${field('odo', `Пробег, ${U.dl()}`, dispD(e.odo), { type: 'number', placeholder: odoPh })}</div>${ocrBlock()}`;
   if (type === 'charge') {
     inner += `<div class="two">${field('kwh', 'кВт·ч', e.kwh, { type: 'number' })}${field('price', 'Цена за кВт·ч', e.price, { type: 'number' })}</div>
       ${field('amount', 'Сумма', e.amount, { type: 'number', placeholder: 'посчитается сама' })}
@@ -363,7 +385,7 @@ function entryForm(type, e) {
 
 function odoForm() {
   const c = car();
-  sheetForm('Обновить пробег', `${field('odo', `Пробег сейчас, ${U.dl()}`, '', { type: 'number', placeholder: odoNow() ? `было ${fmtNum(U.d(odoNow()))}` : '', required: true })}`, {
+  sheetForm('Обновить пробег', `${field('odo', `Пробег сейчас, ${U.dl()}`, '', { type: 'number', placeholder: odoNow() ? `было ${fmtNum(U.d(odoNow()))}` : '', required: true })}${ocrBlock()}`, {
     onSubmit: async d => {
       const v = num(d.odo);
       if (!v) { toast('Введите пробег'); return false; }
@@ -954,6 +976,11 @@ document.addEventListener('click', async ev => {
     case 'import-merge': return importApply(false);
     case 'settings': return settingsForm();
     case 'test-notify': return testNotification();
+    case 'ocr-pick': {
+      el.closest('form').querySelector('[name=odo]').value = el.dataset.v;
+      el.closest('.ocr-out').textContent = `Подставлено ${fmtNum(Number(el.dataset.v))}. Проверьте число.`;
+      return;
+    }
     case 'tires': return tiresView();
     case 'new-tire': return tireForm();
     case 'edit-tire': return tireForm(S.tires.find(x => x.id === id));
@@ -972,6 +999,7 @@ document.addEventListener('click', async ev => {
 });
 
 document.addEventListener('change', ev => {
+  if (ev.target.matches('[data-ocr]')) return runOcr(ev.target);
   if (ev.target.id === 'importFile' && ev.target.files[0]) importStart(ev.target.files[0]);
 });
 
