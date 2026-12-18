@@ -10,12 +10,14 @@ const GDrive = (() => {
   const MAIN = 'avto-kopiya.json';
   let token = null, tokenExp = 0, gisP = null;
 
-  // В APK вход Google через встроенный браузер запрещён Google, поэтому там копия — файлом
-  const configured = () => !!CLIENT_ID && !(typeof Native !== 'undefined' && Native.is);
+  // В APK вход идёт средствами Android (Android-клиент в Google Cloud), в браузере — через Google Identity
+  const native = () => typeof Native !== 'undefined' && Native.is;
+  const configured = () => !!CLIENT_ID;
   const hasToken = () => !!token && Date.now() < tokenExp - 60000;
 
   // Скрипт входа Google грузим заранее: окно входа должно открываться сразу по нажатию
   function preload() {
+    if (native()) return Promise.resolve();
     if (!configured() || gisP) return gisP;
     gisP = new Promise((res, rej) => {
       if (window.google && google.accounts && google.accounts.oauth2) return res();
@@ -30,6 +32,7 @@ const GDrive = (() => {
   // choose: показать выбор аккаунта; hint: email аккаунта, выбранного раньше
   function signIn(opts = {}) {
     if (hasToken() && !opts.choose) return Promise.resolve(token);
+    if (native()) return Native.driveToken().then(t => { token = t; tokenExp = Date.now() + 55 * 60000; return t; });
     if (!(window.google && google.accounts && google.accounts.oauth2)) { preload(); return Promise.reject(new Error('вход Google ещё загружается, нажмите ещё раз через пару секунд')); }
     return new Promise((res, rej) => {
       const client = google.accounts.oauth2.initTokenClient({
@@ -46,7 +49,8 @@ const GDrive = (() => {
   }
 
   // Выйти, чтобы потом выбрать другой аккаунт
-  function signOut() {
+  function signOut(email) {
+    if (native()) { const t = token; token = null; tokenExp = 0; return Native.driveSignOut(t, email); }
     if (token && window.google && google.accounts && google.accounts.oauth2) { try { google.accounts.oauth2.revoke(token, () => {}); } catch (e) {} }
     token = null; tokenExp = 0;
   }

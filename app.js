@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 12;
+const APP_BUILD = 13;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -859,7 +859,7 @@ async function driveLogin(choose) {
 }
 
 async function driveSwitch() {
-  GDrive.signOut();
+  await GDrive.signOut(S.settings.driveAccount);
   try {
     await driveLogin(true);
     toast(`Google Диск: ${S.settings.driveAccount || 'аккаунт выбран'}`);
@@ -1275,8 +1275,12 @@ async function start() {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
 
-if ('serviceWorker' in navigator && !Native.is) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
-}
+// Ошибки показываем на экране: так проще понять, что пошло не так на телефоне
+window.addEventListener('error', e => { try { toast(`Ошибка: ${e.message}`); } catch (x) { /* ничего */ } });
+window.addEventListener('unhandledrejection', e => { try { toast(`Ошибка: ${(e.reason && e.reason.message) || e.reason}`); } catch (x) { /* ничего */ } });
 
 start();
+
+try {
+  if ('serviceWorker' in navigator && !Native.is) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+} catch (e) { /* без офлайн-режима программа всё равно работает */ }

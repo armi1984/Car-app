@@ -10,7 +10,7 @@ const Native = (() => {
       ? (o, cb) => Promise.resolve(cap.nativeCallback(name, m, o, cb))
       : o => cap.nativePromise(name, m, o || {}) });
   };
-  const Geo = plugin('BackgroundGeolocation'), Fs = plugin('Filesystem'), Share = plugin('Share');
+  const Geo = plugin('BackgroundGeolocation'), Fs = plugin('Filesystem'), Share = plugin('Share'), Auth = plugin('DriveAuth');
 
   // Адрес, где лежит последняя версия APK и её номер сборки
   const UPDATE_BASE = 'https://armi1984.github.io/Car-app/apk/';
@@ -42,5 +42,18 @@ const Native = (() => {
     return v.build > build ? { ...v, url: UPDATE_BASE + (v.file || 'car-app.apk') } : null;
   }
 
-  return { is, watch, unwatch, openSettings, shareFile, checkUpdate };
+  // Вход Google средствами Android для копии в Google Диск
+  async function driveToken() {
+    try { return (await Auth.authorize()).accessToken; }
+    catch (e) {
+      const c = String(e.code || '');
+      if (c === 'CANCELED' || c === '12501' || c === '16') throw new Error('окно входа закрыто');
+      if (c === '10') throw new Error('Google не узнал приложение: проверьте Android-клиент в Google Cloud (пакет и SHA-1)');
+      if (c === '7') throw new Error('нет интернета');
+      throw new Error(e.message || 'не удалось войти в Google');
+    }
+  }
+  const driveSignOut = (token, email) => Auth.signOut({ token, email }).catch(() => {});
+
+  return { is, driveToken, driveSignOut, watch, unwatch, openSettings, shareFile, checkUpdate };
 })();
