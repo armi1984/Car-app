@@ -1,1 +1,1 @@
-{ "build": 17, "web": "web-17.zip", "checksum": "c94b0cccc9b5b8e7a369f017eda3723c764942fb9f0ac28f2fd5f05df55b9a4d", "apkBuild": 16, "file": "car-app.apk", "notes": "Нижние кнопки больше не заходят под кнопки телефона, экран не сдвигается вбок." }
+{ "build": 18, "web": "web-18.zip", "checksum": "b2450094d440a0d53f13c8cbd982bde23b714e5f0e078e4af1fd9a80c23fe89a", "apkBuild": 16, "file": "car-app.apk", "notes": "Улицы без русского названия теперь латиницей (на карте и в адресах), время поездки с секундами." }
