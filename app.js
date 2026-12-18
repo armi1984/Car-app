@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 20;
+const APP_BUILD = 21;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -1235,8 +1235,31 @@ function viewStats() {
       <div class="split"><i style="width:${pc}%"></i><i style="width:${100 - pc}%;background:#94a3b8"></i></div>
       <div class="row muted"><span class="grow">🏙️ Город: ${km(city)} (${pc}%)</span><span>🛣️ Трасса: ${km(tot - city)} (${100 - pc}%)</span></div>
       ${(() => { const w = trips.filter(e => e.tag === 'work'), wk = w.reduce((a, e) => a + (e.distance || 0), 0);
-        return `<div class="row" style="margin-top:8px"><span class="grow">💼 По работе: <b>${kmT(wk)}</b> (${w.length})</span><span>🏠 Личные: <b>${kmT(tot - wk)}</b></span></div>`; })()}
+        return `<div class="row" style="margin-top:8px"><span class="grow">💼 Работа: <b>${kmT(wk)}</b></span><span>🏠 Личные: <b>${kmT(tot - wk)}</b></span></div>`; })()}
       <button class="btn secondary block" data-act="work-report" style="margin-top:10px">💼 Отчёт по работе за месяц</button></div>`;
+  }
+  // Графики за последние 12 месяцев: пробег (город/трасса) и средний расход
+  const mkeys = Calc.monthly([], 12, t).map(m => m.key);
+  const allTrips = all.filter(e => e.type === 'trip');
+  if (allTrips.length) {
+    const mk = mkeys.map(k => { const ts = allTrips.filter(e => (e.date || '').startsWith(k));
+      const c = ts.reduce((a, e) => a + (e.cityKm || 0), 0), w = ts.reduce((a, e) => a + (e.hwKm || 0), 0); return { k, c, w }; });
+    const mx = Math.max(1, ...mk.map(m => m.c + m.w));
+    html += `<h2>Пробег по месяцам, ${U.dl()}</h2><div class="card"><div class="bars">${mk.map(m => `<div class="b" title="${h(monthName(m.k))}: ${h(km(m.c + m.w))}">
+      ${m.c + m.w ? `<small class="v">${fmtNum(U.d(m.c + m.w), 0)}</small>` : ''}${m.w ? `<i class="hw" style="height:${(m.w / mx * 100).toFixed(1)}%"></i>` : ''}${m.c ? `<i style="height:${(m.c / mx * 100).toFixed(1)}%;border-radius:${m.w ? 0 : '6px 6px 0 0'}"></i>` : ''}<small>${h(shortMonth(m.k))}</small></div>`).join('')}</div>
+      <div class="row muted" style="margin-top:6px;font-size:13px"><span class="grow"><span class="dot"></span> город</span><span><span class="dot hw"></span> трасса</span></div></div>`;
+  }
+  for (const x of cs) {
+    const metric = x.electric || (!U.mi() && !U.gal());
+    const val = v => x.electric ? (U.mi() ? v * MI : v) : metric ? v : U.d(100) / U.v(v);
+    const unit = x.electric ? `кВт·ч/100 ${U.dl()}` : metric ? 'л/100 км' : `${U.dl()}/${U.vl()}`;
+    const by = mkeys.map(k => { const vs = [...x.perFill.entries()].map(([id, v]) => ({ e: all.find(y => y.id === id), v })).filter(f => f.e && f.e.date.startsWith(k)).map(f => val(f.v));
+      return { k, v: vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : null }; });
+    if (by.filter(m => m.v != null).length < 2) continue;
+    const mx = Math.max(...by.map(m => m.v || 0)) * 1.15;
+    html += `<h2>Расход по месяцам: ${h(x.label.toLowerCase())}, ${unit}</h2><div class="card"><div class="bars">${by.map(m => `<div class="b">
+      ${m.v != null ? `<small class="v">${fmtNum(m.v, 1)}</small><i style="height:${(m.v / mx * 100).toFixed(1)}%"></i>` : ''}<small>${h(shortMonth(m.k))}</small></div>`).join('')}</div>
+      <div class="muted" style="margin-top:6px">Среднее по заправкам за месяц.</div></div>`;
   }
   html += `<h2>По категориям</h2><div class="card">${cats.length ? cats.map(([n, v]) => `<div class="catrow"><div class="row"><span class="grow">${h(n)}</span><b>${money(v)}</b></div>
     <div class="bar"><i style="width:${(v / cats[0][1] * 100).toFixed(1)}%"></i></div></div>`).join('') : '<span class="muted">Нет расходов за этот период</span>'}</div>`;

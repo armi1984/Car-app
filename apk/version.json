@@ -1,1 +1,1 @@
-{ "build": 20, "web": "web-20.zip", "checksum": "efa3aa2a4b74b4a9010d467df6f1c299961059028619efd56d1d484ddd7ae7d5", "apkBuild": 16, "file": "car-app.apk", "notes": "Поездки «Личная / По работе» и отчёт по работе за месяц (Статистика → Поездки)." }
+{ "build": 21, "web": "web-21.zip", "checksum": "340be00f947078f88a8b54f17a10129e8d7be526f339af8be5ed0bf6dbeef86f", "apkBuild": 16, "file": "car-app.apk", "notes": "Поездки «Личная / По работе» с отчётом за месяц и новые графики: пробег (город/трасса) и расход по месяцам." }
