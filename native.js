@@ -10,7 +10,7 @@ const Native = (() => {
       ? (o, cb) => Promise.resolve(cap.nativeCallback(name, m, o, cb))
       : o => cap.nativePromise(name, m, o || {}) });
   };
-  const Geo = plugin('BackgroundGeolocation'), Fs = plugin('Filesystem'), Share = plugin('Share'), Auth = plugin('DriveAuth');
+  const Geo = plugin('BackgroundGeolocation'), Fs = plugin('Filesystem'), Share = plugin('Share'), Auth = plugin('DriveAuth'), Upd = plugin('CapacitorUpdater');
 
   // Адрес, где лежит последняя версия APK и её номер сборки
   const UPDATE_BASE = 'https://armi1984.github.io/Car-app/apk/';
@@ -35,11 +35,34 @@ const Native = (() => {
     await Share.share({ title: name, files: [r.uri], dialogTitle: 'Куда сохранить копию?' });
   }
 
+  // Обновления. version.json: build — номер программы, web — архив с программой (обновление без APK),
+  // apkBuild — с какой сборки нужен новый APK (когда менялась Android-часть), file — сам APK.
+  let nativeBuild = null;
+  async function getNativeBuild() {
+    if (nativeBuild == null) {
+      try { nativeBuild = parseInt(((await Upd.getBuiltinVersion()).version || '').replace(/\D/g, ''), 10) || 0; } catch (e) { nativeBuild = 0; }
+    }
+    return nativeBuild;
+  }
   async function checkUpdate(build) {
     const r = await fetch(`${UPDATE_BASE}version.json?t=${Date.now()}`, { cache: 'no-store' });
     if (!r.ok) throw new Error('нет связи');
     const v = await r.json();
-    return v.build > build ? { ...v, url: UPDATE_BASE + (v.file || 'car-app.apk') } : null;
+    if (!(v.build > build)) return null;
+    const nb = await getNativeBuild();
+    const needApk = !v.web || (v.apkBuild || 0) > nb;
+    return { ...v, needApk, url: UPDATE_BASE + (needApk ? (v.file || 'car-app.apk') + '?v=' + v.build : v.web) };
+  }
+  // Скачать новую программу и сразу перезапуститься в ней. Данные не трогаются.
+  async function applyWeb(u) {
+    const b = await Upd.download({ url: u.url, version: String(u.build) });
+    await Upd.set({ id: b.id });
+  }
+  // При каждом запуске: сообщить, что программа запустилась нормально (иначе откат), и проверить обновления
+  async function startup(build) {
+    if (!is) return null;
+    try { await Upd.notifyAppReady(); } catch (e) { /* старый APK без модуля обновлений */ }
+    try { return await checkUpdate(build); } catch (e) { return null; }
   }
 
   // Вход Google средствами Android для копии в Google Диск
@@ -55,5 +78,5 @@ const Native = (() => {
   }
   const driveSignOut = (token, email) => Auth.signOut({ token, email }).catch(() => {});
 
-  return { is, driveToken, driveSignOut, watch, unwatch, openSettings, shareFile, checkUpdate };
+  return { is, startup, applyWeb, driveToken, driveSignOut, watch, unwatch, openSettings, shareFile, checkUpdate };
 })();

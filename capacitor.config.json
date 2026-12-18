@@ -2,5 +2,8 @@
   "appId": "io.github.armi1984.carapp",
   "appName": "Учёт автомобиля",
   "webDir": "www",
-  "android": { "useLegacyBridge": true }
+  "android": { "useLegacyBridge": true },
+  "plugins": {
+    "CapacitorUpdater": { "autoUpdate": false, "statsUrl": "", "appReadyTimeout": 15000 }
+  }
 }
