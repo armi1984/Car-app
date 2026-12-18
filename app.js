@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 11;
+const APP_BUILD = 12;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
