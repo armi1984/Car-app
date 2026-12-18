@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 10;
+const APP_BUILD = 11;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -504,8 +504,16 @@ function entryLine(e, pf) {
 // ---------- Поездка по GPS ----------
 const fmtDur = ms => { const m = Math.floor(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : `${m} мин`; };
 function gpsBody(t, err) {
-  if (!t) return `<p>Положите телефон в держатель и нажмите «Начать». Программа сама посчитает километры, а по скорости поделит их на город и трассу (быстрее ${GpsTrip.HW_KMH} км/ч считается трассой).</p>
-    <div class="hint">Пока идёт запись, программа должна быть открыта, экран не гаснет сам. Браузер не даёт записывать GPS при выключенном экране.</div>`;
+  if (!t) return `<p>Нажмите «Начать». Программа сама посчитает километры, а по скорости поделит их на город и трассу (быстрее ${GpsTrip.HW_KMH} км/ч считается трассой).</p>
+    ${Native.is ? `<div class="hint">Можно гасить экран и открыть навигатор: пока в шторке висит «Идёт запись поездки», километры считаются.</div>
+    <div class="card"><b>Один раз настройте телефон</b>, иначе Xiaomi/POCO остановит запись при погашенном экране:
+      <ol style="margin:6px 0 6px 18px;padding:0">
+        <li>Местоположение: <b>Разрешить всегда</b>.</li>
+        <li>Контроль активности (батарея): <b>Нет ограничений</b>.</li>
+        <li>Автозапуск: <b>включить</b>.</li>
+      </ol>
+      <button type="button" class="btn secondary small" data-act="gps-settings">Открыть настройки приложения</button></div>`
+    : '<div class="hint">Пока идёт запись, программа должна быть открыта, экран не гаснет сам. Браузер не даёт записывать GPS при выключенном экране. В Android-версии этого ограничения нет.</div>'}`;
   const tot = t.city + t.hw;
   return `<div class="kpi" style="padding:0"><div class="l">Пройдено</div><div class="v">${km(tot)}</div></div>
     <div class="row muted" style="margin:6px 0"><span class="grow">🏙️ город ${km(t.city)}</span><span>🛣️ трасса ${km(t.hw)}</span></div>
@@ -514,7 +522,7 @@ function gpsBody(t, err) {
     ${err ? `<div class="hint" style="color:#dc2626">${err.code === 1 ? 'Нет доступа к местоположению. Разрешите его в настройках браузера для этого сайта.' : 'GPS пока не ловит, подождите на открытом месте.'}</div>` : ''}`;
 }
 function gpsSheet() {
-  if (!navigator.geolocation) return toast('Этот телефон не даёт доступ к GPS');
+  if (!navigator.geolocation && !Native.is) return toast('Этот телефон не даёт доступ к GPS');
   const t = GpsTrip.load();
   openSheet(`<h3>📍 Поездка по GPS</h3><div id="gpsBody">${gpsBody(t)}</div>
     ${!t ? '<button class="btn block" data-act="gps-start">▶️ Начать</button>'
@@ -527,6 +535,18 @@ function gpsUpdate(t, err) {
   const b = $('#gpsBody'); if (b) b.innerHTML = gpsBody(t, err);
   const hb = $('#gpsHome'); if (hb && t) hb.textContent = `${km(t.city + t.hw)} · ${fmtDur(Date.now() - t.startedAt)}`;
 }
+async function checkUpdate() {
+  toast('Проверяю…');
+  try {
+    const u = await Native.checkUpdate(APP_BUILD);
+    if (!u) return toast(`У вас последняя версия, Build ${APP_BUILD}`);
+    openSheet(`<h3>Есть обновление: Build ${u.build}</h3>${u.notes ? `<p>${h(u.notes)}</p>` : ''}
+      <p class="muted">Скачается файл APK. Откройте его и нажмите «Обновить». Данные сохранятся.</p>
+      <a class="btn block" href="${h(u.url)}" target="_blank" rel="noopener">⬇️ Скачать</a>
+      <button class="btn secondary block" data-act="close">Позже</button>`);
+  } catch (e) { toast(`Не удалось проверить: ${e.message}`); }
+}
+
 function gpsFinish() {
   const t = GpsTrip.load(); GpsTrip.stop();
   if (!t) return closeSheet();
@@ -771,6 +791,10 @@ async function exportJSON() {
 }
 
 async function shareOrDownload(blob, name) {
+  if (Native.is) {
+    try { await Native.shareFile(name, await blob.text()); } catch (e) { if (!/cancel/i.test(e.message || '')) toast(`Не удалось: ${e.message}`); }
+    return;
+  }
   const file = new File([blob], name, { type: blob.type });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); toast('Файл отправлен'); return; }
@@ -904,16 +928,17 @@ function settingsForm() {
     <label class="check"><input type="checkbox" name="tiresEnabled" ${S.settings.tiresEnabled ? 'checked' : ''}> Раздел «Шины»</label>
     ${GDrive.configured() ? `<label class="check"><input type="checkbox" name="driveEnabled" ${S.settings.driveEnabled ? 'checked' : ''}> Копия в Google Диск</label>
       <div class="hint">Копия сохраняется в ваш собственный Google Диск: при первом сохранении выберите свой аккаунт. При открытии приложения, если пора, появится кнопка сохранить копию. После неё все изменения сохраняются в Диск сами, пока приложение открыто.</div>` : ''}
-    <label class="check"><input type="checkbox" name="notifications" ${S.settings.notifications ? 'checked' : ''}> Уведомления на телефоне</label>
+    ${Native.is ? '' : `<label class="check"><input type="checkbox" name="notifications" ${S.settings.notifications ? 'checked' : ''}> Уведомления на телефоне</label>
     <div class="hint">Телефон сам проверяет сроки примерно раз в день и присылает уведомление: о ТО, документах и других напоминаниях. Работает, если приложение установлено на главный экран.</div>
-    ${S.settings.notifications ? '<button type="button" class="btn secondary small" data-act="test-notify">Прислать проверочное уведомление</button><div style="height:10px"></div>' : ''}
+    ${S.settings.notifications ? '<button type="button" class="btn secondary small" data-act="test-notify">Прислать проверочное уведомление</button><div style="height:10px"></div>' : ''}`}
     ${field('customCats', 'Свои категории расходов (через запятую)', S.settings.customCats.join(', '), { placeholder: 'Например: Детское кресло, Видеорегистратор' })}
   `, {
     onSubmit: async d => {
       S.settings.currency = d.currency; S.settings.theme = d.theme;
       S.settings.distUnit = d.distUnit; S.settings.volUnit = d.volUnit; S.settings.tiresEnabled = !!d.tiresEnabled;
       S.settings.driveEnabled = !!d.driveEnabled; if (S.settings.driveEnabled) GDrive.preload();
-      if (d.notifications && !S.settings.notifications) S.settings.notifications = await enableNotifications();
+      if (Native.is) { /* в APK уведомления о сроках пока не поддерживаются */ }
+      else if (d.notifications && !S.settings.notifications) S.settings.notifications = await enableNotifications();
       else if (!d.notifications && S.settings.notifications) { S.settings.notifications = false; await disableNotifications(); }
       S.settings.customCats = d.customCats.split(',').map(s => s.trim()).filter(Boolean);
       await saveSettings(); applyTheme(); toast('Сохранено');
@@ -1139,7 +1164,8 @@ function viewMore() {
     <h2>Прочее</h2>
     ${S.settings.tiresEnabled && car() ? '<button class="list-item" data-act="tires"><span class="ico">🛞</span><span class="grow t">Шины</span></button>' : ''}
     <button class="list-item" data-act="settings"><span class="ico">⚙️</span><span class="grow t">Настройки: валюта, единицы, шины, тема</span></button>
-    <div class="muted" style="text-align:center;margin:16px 0">Учёт автомобиля, ${APP_VERSION}<br>Данные хранятся только в этом телефоне</div>`;
+    ${Native.is ? '<button class="btn secondary block" data-act="check-update">🔄 Проверить обновления</button>' : ''}
+    <div class="muted" style="text-align:center;margin:16px 0">Учёт автомобиля, ${APP_VERSION}${Native.is ? ' (Android)' : ''}<br>Данные хранятся только в этом телефоне</div>`;
 }
 
 const VIEWS = { home: viewHome, log: viewLog, reminders: viewReminders, stats: viewStats, more: viewMore };
@@ -1176,6 +1202,8 @@ document.addEventListener('click', async ev => {
     case 'gps-pause': GpsTrip.stop(); return gpsSheet();
     case 'gps-finish': return gpsFinish();
     case 'gps-hide': closeSheet(); return render();
+    case 'gps-settings': return Native.openSettings();
+    case 'check-update': return checkUpdate();
     case 'gps-cancel': GpsTrip.clear(); closeSheet(); toast('Поездка удалена'); return render();
     case 'new-reminder': return reminderForm();
     case 'edit-reminder': return reminderForm(S.reminders.find(x => x.id === id));
@@ -1241,13 +1269,13 @@ async function start() {
   }
   applyTheme();
   render();
-  if (S.settings.notifications && 'serviceWorker' in navigator) registerPeriodic();
+  if (S.settings.notifications && 'serviceWorker' in navigator && !Native.is) registerPeriodic();
   if (S.settings.driveEnabled) GDrive.preload();
   // Просим браузер не удалять данные при нехватке места
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
 
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !Native.is) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
 
