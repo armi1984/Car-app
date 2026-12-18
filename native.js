@@ -2,7 +2,14 @@
 const Native = (() => {
   const cap = window.Capacitor;
   const is = !!(cap && cap.isNativePlatform && cap.isNativePlatform());
-  const plugin = name => is ? cap.registerPlugin(name) : null;
+  // registerPlugin даёт vendor/capacitor/capacitor.js; без него — прямые вызовы моста
+  const plugin = name => {
+    if (!is) return null;
+    try { if (cap.registerPlugin) return cap.registerPlugin(name); } catch (e) { /* ниже запасной путь */ }
+    return new Proxy({}, { get: (_, m) => m === 'addWatcher'
+      ? (o, cb) => Promise.resolve(cap.nativeCallback(name, m, o, cb))
+      : o => cap.nativePromise(name, m, o || {}) });
+  };
   const Geo = plugin('BackgroundGeolocation'), Fs = plugin('Filesystem'), Share = plugin('Share');
 
   // Адрес, где лежит последняя версия APK и её номер сборки
