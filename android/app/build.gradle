@@ -1,0 +1,76 @@
+apply plugin: 'com.android.application'
+
+def appBuild() {
+    def m = (rootProject.file('../app.js').text =~ /const APP_BUILD = (\d+);/)
+    return m.find() ? m.group(1).toInteger() : 1
+}
+
+// Ключ подписи хранится вне репозитория (путь в keystore.properties или в переменных окружения)
+def signProps = new Properties()
+def signFile = rootProject.file('keystore.properties')
+if (signFile.exists()) signFile.withInputStream { signProps.load(it) }
+def sp = { k -> signProps.getProperty(k) ?: System.getenv('CARAPP_' + k.toUpperCase()) }
+
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+
+android {
+    namespace = "io.github.armi1984.carapp"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "io.github.armi1984.carapp"
+        minSdkVersion rootProject.ext.minSdkVersion
+        // Номер сборки берётся из app.js (APP_BUILD), чтобы APK и веб-версия совпадали
+        versionCode appBuild()
+        versionName "Build ${appBuild()}"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        release {
+            if (sp('storeFile')) {
+                storeFile file(sp('storeFile'))
+                storePassword sp('storePassword')
+                keyAlias sp('keyAlias')
+                keyPassword sp('keyPassword')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (sp('storeFile')) signingConfig signingConfigs.release
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

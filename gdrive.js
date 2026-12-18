@@ -10,7 +10,8 @@ const GDrive = (() => {
   const MAIN = 'avto-kopiya.json';
   let token = null, tokenExp = 0, gisP = null;
 
-  const configured = () => !!CLIENT_ID;
+  // В APK вход Google через встроенный браузер запрещён Google, поэтому там копия — файлом
+  const configured = () => !!CLIENT_ID && !(typeof Native !== 'undefined' && Native.is);
   const hasToken = () => !!token && Date.now() < tokenExp - 60000;
 
   // Скрипт входа Google грузим заранее: окно входа должно открываться сразу по нажатию

@@ -46,19 +46,30 @@ const GpsTrip = (() => {
 
   function resume(cb) {
     onUpdate = cb || onUpdate;
-    if (watchId != null || !navigator.geolocation) return;
-    watchId = navigator.geolocation.watchPosition(pos => {
-      const c = pos.coords;
-      const t = addPoint(load() || { startedAt: Date.now(), city: 0, hw: 0, gapSec: 0, last: null },
-        { lat: c.latitude, lon: c.longitude, acc: c.accuracy, speed: c.speed, t: pos.timestamp || Date.now() });
+    if (watchId != null) return;
+    const feed = p => {
+      const t = addPoint(load() || { startedAt: Date.now(), city: 0, hw: 0, gapSec: 0, last: null }, p);
       store(t);
       if (onUpdate) onUpdate(t, null);
-    }, err => { if (onUpdate) onUpdate(load(), err); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+    };
+    const fail = err => { if (onUpdate) onUpdate(load(), err); };
+    if (typeof Native !== 'undefined' && Native.is) {
+      // APK: запись в фоне, экран можно гасить и открыть навигатор
+      watchId = 'native';
+      Native.watch(feed, e => fail({ code: e && e.code === 'NOT_AUTHORIZED' ? 1 : 2 })).then(id => { if (watchId === 'native') watchId = id; else Native.unwatch(id); }).catch(() => { watchId = null; fail({ code: 1 }); });
+      return;
+    }
+    if (!navigator.geolocation) return;
+    watchId = navigator.geolocation.watchPosition(pos => {
+      const c = pos.coords;
+      feed({ lat: c.latitude, lon: c.longitude, acc: c.accuracy, speed: c.speed, t: pos.timestamp || Date.now() });
+    }, fail, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
     keepAwake();
   }
 
   function stop() {
-    if (watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(watchId);
+    if (watchId != null && typeof Native !== 'undefined' && Native.is) Native.unwatch(watchId === 'native' ? null : watchId);
+    else if (watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(watchId);
     watchId = null;
     if (lock) { lock.release().catch(() => {}); lock = null; }
   }
