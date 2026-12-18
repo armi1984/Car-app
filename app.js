@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 17;
+const APP_BUILD = 18;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -549,7 +549,8 @@ function gpsUpdate(t, err) {
   const hb = $('#gpsHome'); if (hb && t) hb.textContent = `${km(t.city + t.hw)} · ${fmtDur(Date.now() - t.startedAt)}`;
 }
 // ---------- Подробности поездки по GPS: время, скорость, адреса, карта ----------
-const fmtSec = sec => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : `${m} мин`; };
+const fmtSec = sec => { sec = Math.round(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return h ? `${h} ч ${m} мин ${s} с` : `${m} мин ${s} с`; };
 function tripInfo(e) {
   const kmh = v => v == null ? '—' : `${fmtNum(U.mi() ? v / MI : v, 1)} ${U.mi() ? 'mph' : 'км/ч'}`;
   const addr = (a, which) => a ? h(a) : `<span class="muted" data-addr="${which}">${e.route && e.route.length ? 'определяю адрес…' : '—'}</span>`;
@@ -594,7 +595,7 @@ async function showRoute(id, pts) {
     for (const l of map.getStyle().layers) {
       const tf = l.type === 'symbol' && map.getLayoutProperty(l.id, 'text-field');
       if (tf && /name/.test(JSON.stringify(tf)) && !/ref/.test(JSON.stringify(tf))) {
-        try { map.setLayoutProperty(l.id, 'text-field', ['coalesce', ['get', 'name:ru'], ['get', 'name']]); } catch (e) { /* слой без названий */ }
+        try { map.setLayoutProperty(l.id, 'text-field', ['coalesce', ['get', 'name:ru'], ['get', 'name:latin'], ['get', 'name_en'], ['get', 'name']]); } catch (e) { /* слой без названий */ }
       }
     }
     map.addSource('route', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: coords } } });
@@ -607,27 +608,53 @@ async function showRoute(id, pts) {
 }
 
 // Адрес по координатам (OpenStreetMap Nominatim). Нужен интернет; без него адрес определится при следующем открытии.
+// Иврит/арабский латиницей, если у улицы нет русского или английского названия
+const HEB = /[\u0590-\u05FF\u0600-\u06FF]/;
+// Огласовок в иврите нет, поэтому гласные подставляются приблизительно: читается похоже на то, как в Motolog
+const HEB_C = { 'ב': ['b', 'v'], 'ג': 'g', 'ד': 'd', 'ה': 'h', 'ז': 'z', 'ח': 'kh', 'ט': 't', 'כ': ['k', 'kh'], 'ך': 'kh', 'ל': 'l', 'מ': 'm', 'ם': 'm',
+  'נ': 'n', 'ן': 'n', 'ס': 's', 'פ': ['p', 'f'], 'ף': 'f', 'צ': 'ts', 'ץ': 'ts', 'ק': 'k', 'ר': 'r', 'ש': 'sh', 'ת': 't' };
+function translitWord(w) {
+  let out = '', prevCons = false;
+  for (let i = 0; i < w.length; i++) {
+    const c = w[i], nx = w[i + 1], first = i === 0, last = i === w.length - 1;
+    let v = null, cons = null;
+    if (c === 'ו') { if (nx === 'ו') { cons = 'v'; i++; } else if (first) cons = 'v'; else v = 'o'; }
+    else if (c === 'י') { if (nx === 'י') { cons = 'y'; i++; } else if (first) cons = 'y'; else v = 'i'; }
+    else if (c === 'א' || c === 'ע') { v = first || last || prevCons ? 'a' : ''; if (first) { out += 'a'; prevCons = false; continue; } }
+    else if (c === 'ה' && last) v = prevCons ? 'a' : '';
+    else if (HEB_C[c]) { const m = HEB_C[c]; cons = Array.isArray(m) ? m[first ? 0 : 1] : m; }
+    else if (/["'׳״]/.test(c)) continue;
+    else { out += c; prevCons = false; continue; }
+    if (cons) { if (prevCons) out += 'e'; out += cons; prevCons = true; }
+    else { out += v; if (v) prevCons = false; }
+  }
+  return out.charAt(0).toUpperCase() + out.slice(1);
+}
+function translit(str) {
+  if (!str || !HEB.test(str)) return str;
+  return str.split(/(\s+|-|,)/).map(w => HEB.test(w) ? translitWord(w) : w).join('');
+}
 async function reverseGeocode(lat, lon) {
-  const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=ru&lat=${lat}&lon=${lon}`);
+  const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=ru,en&lat=${lat}&lon=${lon}`);
   if (!r.ok) throw new Error('нет адреса');
   const j = await r.json(), a = j.address || {};
   const street = [a.road || a.pedestrian || a.neighbourhood, a.house_number].filter(Boolean).join(' ');
   const city = a.city || a.town || a.village || a.suburb || '';
-  return [street, city].filter(Boolean).join(', ') || j.display_name || null;
+  return translit([street, city].filter(Boolean).join(', ') || j.display_name || null);
 }
 async function fillAddresses(e) {
   const pts = e.route; if (!pts || !pts.length) return;
   const put = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
   try {
-    const a1 = e.startAddr || await reverseGeocode(pts[0][0], pts[0][1]);
+    const a1 = (!HEB.test(e.startAddr || '') && e.startAddr) || await reverseGeocode(pts[0][0], pts[0][1]);
     put('addrStart', a1 || '—');
     await new Promise(r => setTimeout(r, 1100)); // правило сервиса: не чаще 1 запроса в секунду
     const last = pts[pts.length - 1];
-    const a2 = e.endAddr || await reverseGeocode(last[0], last[1]);
+    const a2 = (!HEB.test(e.endAddr || '') && e.endAddr) || await reverseGeocode(last[0], last[1]);
     put('addrEnd', a2 || '—');
     e.startAddr = a1; e.endAddr = a2;
     const saved = S.entries.find(x => x.id === e.id);
-    if (saved && (!saved.startAddr || !saved.endAddr)) await save('entries', { ...saved, startAddr: a1, endAddr: a2 });
+    if (saved && (saved.startAddr !== a1 || saved.endAddr !== a2)) await save('entries', { ...saved, startAddr: a1, endAddr: a2 });
   } catch (err) {
     put('addrStart', e.startAddr || 'адрес не определён (нет интернета?)'); put('addrEnd', e.endAddr || '');
   }
