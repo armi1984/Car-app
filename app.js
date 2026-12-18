@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 19;
+const APP_BUILD = 20;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -224,7 +224,8 @@ function formData(form) {
   const o = {};
   for (const el of form.elements) {
     if (!el.name) continue;
-    if (el.type === 'checkbox') { if (el.name.endsWith('[]')) { (o[el.name] = o[el.name] || []); if (el.checked) o[el.name].push(el.value); } else o[el.name] = el.checked; }
+    if (el.type === 'radio') { if (el.checked) o[el.name] = el.value; }
+    else if (el.type === 'checkbox') { if (el.name.endsWith('[]')) { (o[el.name] = o[el.name] || []); if (el.checked) o[el.name].push(el.value); } else o[el.name] = el.checked; }
     else o[el.name] = el.value.trim();
   }
   return o;
@@ -349,7 +350,9 @@ function entryForm(type, e, pre) {
         <div class="row muted" style="font-size:12px;margin:-2px 2px 8px"><span class="grow">🛣️ вся по трассе</span><span>вся по городу 🏙️</span></div>
         <div class="two">${field('cityKm', `Город, ${U.dl()}`, dispD2(e.cityKm), { type: 'number' })}${field('hwKm', `Трасса, ${U.dl()}`, dispD2(e.hwKm), { type: 'number' })}</div>
       </div>
-      ${field('purpose', 'Куда / зачем', e.purpose, { placeholder: 'Например: на работу, на дачу' })}`;
+      <div class="f"><span>Поездка</span><div class="chips">${[['personal', '🏠 Личная'], ['work', '💼 По работе']].map(([v, n]) =>
+        `<label class="chip"><input type="radio" name="tag" value="${v}" ${(e.tag || 'personal') === v ? 'checked' : ''} hidden>${n}</label>`).join('')}</div></div>
+      ${field('purpose', 'Куда / зачем', e.purpose, { placeholder: 'Например: к клиенту, на дачу' })}`;
   } else if (type === 'charge') {
     inner += `<div class="two">${field('kwh', 'кВт·ч', e.kwh, { type: 'number' })}${field('price', 'Цена за кВт·ч', e.price, { type: 'number' })}</div>
       ${field('amount', 'Сумма', e.amount, { type: 'number', placeholder: 'посчитается сама' })}
@@ -395,7 +398,7 @@ function entryForm(type, e, pre) {
         const dist = o.odo - start;
         let city = keepD(e.cityKm, num(d.cityKm));
         city = city == null ? dist * (num(d.cityPct) || 0) / 100 : Math.max(0, Math.min(dist, city));
-        Object.assign(o, { startOdo: start, distance: rnd(dist, 2), cityKm: rnd(city, 2), hwKm: rnd(dist - city, 2), cityPct: num(d.cityPct), purpose: d.purpose, amount: 0 });
+        Object.assign(o, { startOdo: start, distance: rnd(dist, 2), cityKm: rnd(city, 2), hwKm: rnd(dist - city, 2), cityPct: num(d.cityPct), purpose: d.purpose, tag: d.tag === 'work' ? 'work' : 'personal', amount: 0 });
       } else if (type === 'charge') {
         const [q, p, a] = triple(num(d.kwh), num(d.price), num(d.amount));
         if (a == null) { toast('Заполните хотя бы кВт·ч и цену или сумму'); return false; }
@@ -498,7 +501,7 @@ function entryLine(e, pf) {
   if (e.type === 'charge') { title = `Зарядка${e.kwh ? ` ${fmtNum(e.kwh, 1)} кВт·ч` : ''}`; if (pf && pf.has(e.id)) sub.push(pf.get(e.id)); if (e.station) sub.push(e.station); }
   if (e.type === 'expense') title = e.category || 'Расход';
   if (e.type === 'trip') {
-    title = `Поездка ${kmT(e.distance)}`;
+    title = `Поездка ${kmT(e.distance)}${e.tag === 'work' ? ' 💼' : ''}`;
     if (e.startTime) sub.push(`${hhmm(e.startTime)}–${hhmm(e.endTime)}`);
     if (e.purpose) sub.push(e.purpose);
     sub.push(`город ${kmT(e.cityKm)}, трасса ${kmT(e.hwKm)}`);
@@ -933,7 +936,7 @@ function exportCSV() {
   const rows = [...S.entries].sort((a, b) => a.date < b.date ? -1 : 1).map(e => [carName(e.carId), fmtDate(e.date), TYPES[e.type].name, entryCat(e), e.odo != null ? rnd(U.d(e.odo), 0) : null,
     e.type === 'charge' ? e.kwh : e.liters != null ? rnd(U.v(e.liters), 2) : null, e.type === 'charge' ? 'кВт·ч' : e.type === 'fuel' ? U.vl() : '',
     e.type === 'charge' ? e.price : e.price != null ? rnd(U.pv(e.price), 3) : null, e.amount,
-    e.station || e.place || '', [e.problem, e.works, e.purpose, e.type === 'trip' ? `город ${rnd(U.d(e.cityKm || 0), 0)}, трасса ${rnd(U.d(e.hwKm || 0), 0)} ${U.dl()}` : ''].filter(Boolean).join(': '), e.note].map(v => typeof v === 'number' ? String(v).replace('.', ',') : v).map(q).join(';'));
+    e.station || e.place || '', [e.problem, e.works, e.purpose, e.type === 'trip' ? `${e.tag === 'work' ? 'по работе, ' : ''}город ${rnd(U.d(e.cityKm || 0), 0)}, трасса ${rnd(U.d(e.hwKm || 0), 0)} ${U.dl()}` : ''].filter(Boolean).join(': '), e.note].map(v => typeof v === 'number' ? String(v).replace('.', ',') : v).map(q).join(';'));
   const csv = '\ufeff' + [cols.join(';'), ...rows].join('\r\n');
   shareOrDownload(new Blob([csv], { type: 'text/csv' }), `avto-rashody-${today()}.csv`);
 }
@@ -1230,7 +1233,10 @@ function viewStats() {
     const pc = tot ? Math.round(city / tot * 100) : 0;
     html += `<h2>Поездки</h2><div class="card"><div class="row"><span class="grow">Поездок: <b>${trips.length}</b></span><span>всего <b>${km(tot)}</b></span></div>
       <div class="split"><i style="width:${pc}%"></i><i style="width:${100 - pc}%;background:#94a3b8"></i></div>
-      <div class="row muted"><span class="grow">🏙️ Город: ${km(city)} (${pc}%)</span><span>🛣️ Трасса: ${km(tot - city)} (${100 - pc}%)</span></div></div>`;
+      <div class="row muted"><span class="grow">🏙️ Город: ${km(city)} (${pc}%)</span><span>🛣️ Трасса: ${km(tot - city)} (${100 - pc}%)</span></div>
+      ${(() => { const w = trips.filter(e => e.tag === 'work'), wk = w.reduce((a, e) => a + (e.distance || 0), 0);
+        return `<div class="row" style="margin-top:8px"><span class="grow">💼 По работе: <b>${kmT(wk)}</b> (${w.length})</span><span>🏠 Личные: <b>${kmT(tot - wk)}</b></span></div>`; })()}
+      <button class="btn secondary block" data-act="work-report" style="margin-top:10px">💼 Отчёт по работе за месяц</button></div>`;
   }
   html += `<h2>По категориям</h2><div class="card">${cats.length ? cats.map(([n, v]) => `<div class="catrow"><div class="row"><span class="grow">${h(n)}</span><b>${money(v)}</b></div>
     <div class="bar"><i style="width:${(v / cats[0][1] * 100).toFixed(1)}%"></i></div></div>`).join('') : '<span class="muted">Нет расходов за этот период</span>'}</div>`;
@@ -1262,6 +1268,37 @@ function viewStats() {
       <div class="muted" style="margin-top:6px">За выбранный период вверху.</div></div>`;
   }
   return html;
+}
+
+// Отчёт: поездки по работе за выбранный месяц (для компенсации от работодателя)
+function workReport(month) {
+  month = month || today().slice(0, 7);
+  const trips = carEntries().filter(e => e.type === 'trip' && e.tag === 'work' && (e.date || '').startsWith(month))
+    .sort((a, b) => (a.date + (a.startTime || '')).localeCompare(b.date + (b.startTime || '')));
+  const tot = trips.reduce((a, e) => a + (e.distance || 0), 0);
+  const route = e => [e.startAddr, e.endAddr].filter(Boolean).join(' → ');
+  openSheet(`<h3>💼 Поездки по работе</h3>
+    <label class="f"><span>Месяц</span><input type="month" id="wrMonth" value="${month}"></label>
+    <div class="card"><div class="row"><span class="grow">${h(monthName(month))}</span><b>${kmT(tot)}</b></div><div class="muted">Поездок: ${trips.length}</div></div>
+    ${trips.length ? trips.map(e => `<div class="list-item" style="display:block"><div class="row"><span class="grow t">${fmtDate(e.date)}${e.startTime ? ` · ${hhmm(e.startTime)}–${hhmm(e.endTime)}` : ''}</span><b>${kmT(e.distance)}</b></div>
+      <div class="s" style="white-space:normal">${h([route(e), e.purpose].filter(Boolean).join(' · ') || '—')}</div></div>`).join('')
+      : '<div class="muted" style="margin:10px 0">В этом месяце нет поездок с отметкой «По работе».</div>'}
+    ${trips.length ? '<button class="btn block" data-act="work-report-csv">📊 Таблица для Excel</button>' : ''}
+    <button class="btn secondary block" data-act="close">Закрыть</button>`, root => {
+    root.querySelector('#wrMonth').addEventListener('change', ev => { if (ev.target.value) workReport(ev.target.value); });
+    S.workReport = { month, trips, tot };
+  });
+}
+function workReportCSV() {
+  const r = S.workReport; if (!r) return;
+  const q = v => { const s = v == null ? '' : String(v); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const n = v => v == null ? '' : String(rnd(U.d(v), 2)).replace('.', ',');
+  const rows = r.trips.map(e => [fmtDate(e.date), e.startTime ? hhmm(e.startTime) : '', e.endTime ? hhmm(e.endTime) : '', e.startAddr || '', e.endAddr || '', e.purpose || '',
+    n(e.startOdo), n(e.odo), n(e.distance)].map(q).join(';'));
+  const head = ['Дата', 'Начало', 'Конец', 'Откуда', 'Куда', 'Цель', `Одометр в начале, ${U.dl()}`, `Одометр в конце, ${U.dl()}`, `Расстояние, ${U.dl()}`].join(';');
+  const total = ['Итого', '', '', '', '', '', '', '', n(r.tot)].join(';');
+  const csv = '\ufeff' + [`${car().name}: поездки по работе, ${monthName(r.month)}`, head, ...rows, total].join('\r\n');
+  shareOrDownload(new Blob([csv], { type: 'text/csv' }), `rabota-poezdki-${r.month}.csv`);
 }
 
 function viewMore() {
@@ -1340,6 +1377,8 @@ document.addEventListener('click', async ev => {
     case 'stats-period': S.statsPeriod = el.dataset.p; return render();
     case 'export': return exportJSON();
     case 'csv': return exportCSV();
+    case 'work-report': return workReport();
+    case 'work-report-csv': return workReportCSV();
     case 'import': { const f = $('#importFile'); f.value = ''; return f.click(); }
     case 'import-replace': return importApply(true);
     case 'import-merge': return importApply(false);
