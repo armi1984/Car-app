@@ -1,1 +1,1 @@
-{ "build": 18, "web": "web-18.zip", "checksum": "b2450094d440a0d53f13c8cbd982bde23b714e5f0e078e4af1fd9a80c23fe89a", "apkBuild": 16, "file": "car-app.apk", "notes": "Улицы без русского названия теперь латиницей (на карте и в адресах), время поездки с секундами." }
+{ "build": 19, "web": "web-19.zip", "checksum": "8aa9a6790d87263f77c20963be7ff005efb24b4dc597f6583d11cddc52b08986", "apkBuild": 16, "file": "car-app.apk", "notes": "Адреса поездок снова как раньше: по-русски, где есть, иначе местное название." }
