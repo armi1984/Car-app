@@ -1,1 +1,1 @@
-{ "build": 19, "web": "web-19.zip", "checksum": "8aa9a6790d87263f77c20963be7ff005efb24b4dc597f6583d11cddc52b08986", "apkBuild": 16, "file": "car-app.apk", "notes": "Адреса поездок снова как раньше: по-русски, где есть, иначе местное название." }
+{ "build": 20, "web": "web-20.zip", "checksum": "efa3aa2a4b74b4a9010d467df6f1c299961059028619efd56d1d484ddd7ae7d5", "apkBuild": 16, "file": "car-app.apk", "notes": "Поездки «Личная / По работе» и отчёт по работе за месяц (Статистика → Поездки)." }

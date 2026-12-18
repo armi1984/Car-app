@@ -3,7 +3,7 @@ importScripts('db.js', 'calc.js', 'notify.js');
 // Работа без интернета: файлы приложения сохраняются в телефоне.
 // При наличии интернета всегда берётся свежая версия, поэтому обновления приходят сами.
 // Номер должен совпадать с APP_BUILD в app.js
-const CACHE = 'car-app-build-19';
+const CACHE = 'car-app-build-20';
 const FILES = ['./', 'index.html', 'vendor/capacitor/capacitor.js', 'native.js', 'styles.css', 'db.js', 'calc.js', 'notify.js', 'ocr.js', 'gdrive.js', 'gps.js', 'app.js', 'vendor/maplibre/maplibre-gl.js', 'vendor/maplibre/maplibre-gl.css', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 
