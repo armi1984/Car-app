@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 15;
+const APP_BUILD = 16;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -652,7 +652,11 @@ function updateSheet(u) {
 async function doUpdate() {
   const u = S.update; if (!u) return;
   toast('Скачиваю обновление…');
-  try { await Native.applyWeb(u); } catch (e) { toast(`Не удалось обновить: ${e.message}`); }
+  try { await Native.applyWeb(u); } catch (e) {
+    // Не вышло без APK: предлагаем скачать APK, чтобы человек не застрял
+    toast('Не удалось обновить без APK, скачайте APK');
+    if (u.apkUrl) updateSheet({ ...u, needApk: true, url: u.apkUrl });
+  }
 }
 
 function gpsFinish() {

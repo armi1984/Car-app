@@ -50,12 +50,13 @@ const Native = (() => {
     const v = await r.json();
     if (!(v.build > build)) return null;
     const nb = await getNativeBuild();
-    const needApk = !v.web || (v.apkBuild || 0) > nb;
-    return { ...v, needApk, url: UPDATE_BASE + (needApk ? (v.file || 'car-app.apk') + '?v=' + v.build : v.web) };
+    const needApk = !v.web || !v.checksum || (v.apkBuild || 0) > nb;
+    const apkUrl = UPDATE_BASE + (v.file || 'car-app.apk') + '?v=' + v.build;
+    return { ...v, needApk, apkUrl, url: needApk ? apkUrl : UPDATE_BASE + v.web };
   }
   // Скачать новую программу и сразу перезапуститься в ней. Данные не трогаются.
   async function applyWeb(u) {
-    const b = await Upd.download({ url: u.url, version: String(u.build) });
+    const b = await Upd.download({ url: u.url, version: String(u.build), checksum: u.checksum });
     await Upd.set({ id: b.id });
   }
   // При каждом запуске: сообщить, что программа запустилась нормально (иначе откат), и проверить обновления

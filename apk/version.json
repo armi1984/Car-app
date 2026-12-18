@@ -1,1 +1,1 @@
-{ "build": 15, "web": "web-15.zip", "apkBuild": 14, "file": "car-app.apk", "notes": "Новая карта маршрута поездки: бесплатная OpenFreeMap, подписи по-русски." }
+{ "build": 16, "web": "web-16.zip", "checksum": "74c8623a7791a93c1c404a5e216a4c1946ff95533db949c9dcd1ec8c4c8a0efb", "apkBuild": 16, "file": "car-app.apk", "notes": "Новая карта маршрута (OpenFreeMap, подписи по-русски) и исправленное обновление без APK. Это обновление ставится через APK один раз, следующие пойдут кнопкой «Обновить»." }
