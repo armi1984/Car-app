@@ -11,6 +11,7 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+html, body { overflow-x: clip; }
 body { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
 button, input, select, textarea { font: inherit; color: inherit; }
 .hidden { display: none !important; }
@@ -30,6 +31,7 @@ h2 { font-size: 18px; margin: 18px 4px 8px; }
 .row { display: flex; align-items: center; gap: 10px; }
 .row .grow { flex: 1; min-width: 0; }
 .list-item { display: flex; gap: 12px; align-items: center; padding: 12px 14px; background: var(--card); border-radius: var(--radius); margin-bottom: 8px; border: 0; width: 100%; text-align: left; }
+.list-item .grow { flex: 1; min-width: 0; }
 .list-item .ico { font-size: 22px; width: 32px; text-align: center; }
 .list-item .t { font-weight: 600; }
 .list-item .s { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
