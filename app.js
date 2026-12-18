@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 13;
+const APP_BUILD = 14;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -33,7 +33,7 @@ const CURRENCIES = ['₪', '₽', '$', '€', '₴', '₸', 'BYN'];
 // ---------- Состояние ----------
 const S = {
   cars: [], entries: [], reminders: [], docs: [], tires: [],
-  settings: { currency: '₪', theme: 'auto', customCats: [], lastBackup: null, carId: null, distUnit: 'km', volUnit: 'l', tiresEnabled: false, notifications: false, driveEnabled: false, driveAccount: null, lastDrive: null, lastChange: null },
+  settings: { currency: '₪', theme: 'auto', customCats: [], lastBackup: null, carId: null, distUnit: 'km', volUnit: 'l', tiresEnabled: false, hwKmh: 70, notifications: false, driveEnabled: false, driveAccount: null, lastDrive: null, lastChange: null },
   tab: 'home', logFilter: 'all', logSearch: '', statsPeriod: 'year',
 };
 
@@ -63,6 +63,10 @@ const cons = l100 => l100 == null ? '—' : (!U.mi() && !U.gal()) ? `${fmtNum(l1
 const consE = k => k == null ? '—' : `${fmtNum(U.mi() ? k * MI : k, 1)} кВт·ч/100 ${U.dl()}`;
 const costDist = c => c ? money(rnd(U.mi() ? c * MI : c, 2)) : '—';
 const dispD = v => v == null ? '' : rnd(U.d(v), 0);
+const dispD2 = v => v == null ? '' : rnd(U.d(v), 2);
+// Километры поездки: с сотыми, как у одометра поездки
+const kmT = n => { if (n == null || isNaN(n)) return '—'; const v = rnd(U.d(n), 2); return `${fmtNum(v, Number.isInteger(v) || v >= 1000 ? 0 : 2)} ${U.dl()}`; };
+const hhmm = ms => new Date(ms).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 const dispV = v => v == null ? '' : rnd(U.v(v), 2);
 const dispP = v => v == null ? '' : rnd(U.pv(v), 3);
 // Если число на экране не меняли, оставляем исходное значение без потерь на пересчёте
@@ -333,15 +337,17 @@ function entryForm(type, e, pre) {
   const isFill = type === 'fuel' || type === 'charge';
   // Для заправки пробег берётся из истории поездок, вписывать его не нужно
   const odoVal = isNew && isFill && odoNow() ? odoNow() : e.odo;
-  let inner = `<div class="two">${field('date', 'Дата', date, { type: 'date' })}${field('odo', type === 'trip' ? `Одометр в конце, ${U.dl()}` : `Пробег, ${U.dl()}`, dispD(odoVal), { type: 'number', placeholder: odoPh })}</div>${isFill ? '<div class="hint">Пробег взят из ваших поездок. Менять не нужно.</div>' : ocrBlock()}`;
+  const dd = type === 'trip' ? dispD2 : dispD;
+  let inner = (type === 'trip' && (e.startTime || (e.route && e.route.length))) ? tripInfo(e) : '';
+  inner += `<div class="two">${field('date', 'Дата', date, { type: 'date' })}${field('odo', type === 'trip' ? `Одометр в конце, ${U.dl()}` : `Пробег, ${U.dl()}`, dd(odoVal), { type: 'number', placeholder: odoPh })}</div>${isFill ? '<div class="hint">Пробег взят из ваших поездок. Менять не нужно.</div>' : ocrBlock()}`;
   if (type === 'trip') {
     const start = e.startOdo != null ? e.startOdo : (odoNow() || null);
-    inner += `${field('startOdo', `Одометр в начале, ${U.dl()}`, dispD(start), { type: 'number' })}
+    inner += `${field('startOdo', `Одометр в начале, ${U.dl()}`, dispD2(start), { type: 'number' })}
       <div class="hint">Подставлен последний известный пробег. Если нужно, исправьте.</div>
       <div class="card"><div>Пройдено: <b id="tripDist">—</b></div>
         <label class="f" style="margin:10px 0 4px"><span>Сколько ехали по городу: двигайте ползунок</span><input type="range" min="0" max="100" step="5" name="cityPct" value="${e.cityPct != null ? e.cityPct : 50}"></label>
         <div class="row muted" style="font-size:12px;margin:-2px 2px 8px"><span class="grow">🛣️ вся по трассе</span><span>вся по городу 🏙️</span></div>
-        <div class="two">${field('cityKm', `Город, ${U.dl()}`, dispD(e.cityKm), { type: 'number' })}${field('hwKm', `Трасса, ${U.dl()}`, dispD(e.hwKm), { type: 'number' })}</div>
+        <div class="two">${field('cityKm', `Город, ${U.dl()}`, dispD2(e.cityKm), { type: 'number' })}${field('hwKm', `Трасса, ${U.dl()}`, dispD2(e.hwKm), { type: 'number' })}</div>
       </div>
       ${field('purpose', 'Куда / зачем', e.purpose, { placeholder: 'Например: на работу, на дачу' })}`;
   } else if (type === 'charge') {
@@ -389,7 +395,7 @@ function entryForm(type, e, pre) {
         const dist = o.odo - start;
         let city = keepD(e.cityKm, num(d.cityKm));
         city = city == null ? dist * (num(d.cityPct) || 0) / 100 : Math.max(0, Math.min(dist, city));
-        Object.assign(o, { startOdo: start, distance: rnd(dist, 1), cityKm: rnd(city, 1), hwKm: rnd(dist - city, 1), cityPct: num(d.cityPct), purpose: d.purpose, amount: 0 });
+        Object.assign(o, { startOdo: start, distance: rnd(dist, 2), cityKm: rnd(city, 2), hwKm: rnd(dist - city, 2), cityPct: num(d.cityPct), purpose: d.purpose, amount: 0 });
       } else if (type === 'charge') {
         const [q, p, a] = triple(num(d.kwh), num(d.price), num(d.amount));
         if (a == null) { toast('Заполните хотя бы кВт·ч и цену или сумму'); return false; }
@@ -420,6 +426,8 @@ function entryForm(type, e, pre) {
     onDelete: isNew ? null : () => remove('entries', e.id),
   });
   if (type === 'trip') bindTrip(isNew && !pre);
+  if (type === 'trip' && e.route && e.route.length > 1) showRoute('tripMap', e.route);
+  if (type === 'trip' && e.route && e.route.length && !e.startAddr) fillAddresses(e);
   if (isFill) bindFill(type, e);
 }
 
@@ -454,13 +462,13 @@ function bindFill(type, e) {
 function bindTrip(isNew) {
   const f = $('#sf'), g = n => f.querySelector(`[name=${n}]`);
   const dist = () => { const a = num(g('startOdo').value), b = num(g('odo').value); return a != null && b != null && b > a ? b - a : null; };
-  const showDist = () => { const d = dist(); $('#tripDist').textContent = d ? `${fmtNum(d)} ${U.dl()}` : 'введите одометр в конце'; return d; };
-  const fromSlider = () => { const d = showDist(); if (d) { const c = Math.round(d * g('cityPct').value / 100); g('cityKm').value = c; g('hwKm').value = d - c; } };
+  const showDist = () => { const d = dist(); $('#tripDist').textContent = d ? `${fmtNum(d, Number.isInteger(d) ? 0 : 2)} ${U.dl()}` : 'введите одометр в конце'; return d; };
+  const fromSlider = () => { const d = showDist(); if (d) { const c = rnd(d * g('cityPct').value / 100, 2); g('cityKm').value = c; g('hwKm').value = rnd(d - c, 2); } };
   const fromField = (own, other, ownIsCity) => {
     const d = showDist(), v = num(g(own).value);
     if (!d || v == null) return;
     const x = Math.max(0, Math.min(d, v));
-    g(other).value = rnd(d - x, 1);
+    g(other).value = rnd(d - x, 2);
     g('cityPct').value = Math.round((ownIsCity ? x : d - x) / d * 100);
   };
   g('cityPct').addEventListener('input', fromSlider);
@@ -489,7 +497,12 @@ function entryLine(e, pf) {
   if (e.type === 'fuel') { title = `${e.fuelKind === 'gas' ? 'Газ' : 'Заправка'}${e.liters ? ` ${vol(e.liters)}` : ''}`; if (pf && pf.has(e.id)) sub.push(pf.get(e.id)); if (e.station) sub.push(e.station); }
   if (e.type === 'charge') { title = `Зарядка${e.kwh ? ` ${fmtNum(e.kwh, 1)} кВт·ч` : ''}`; if (pf && pf.has(e.id)) sub.push(pf.get(e.id)); if (e.station) sub.push(e.station); }
   if (e.type === 'expense') title = e.category || 'Расход';
-  if (e.type === 'trip') { title = `Поездка ${km(e.distance)}`; if (e.purpose) sub.push(e.purpose); sub.push(`город ${km(e.cityKm)}, трасса ${km(e.hwKm)}`); }
+  if (e.type === 'trip') {
+    title = `Поездка ${kmT(e.distance)}`;
+    if (e.startTime) sub.push(`${hhmm(e.startTime)}–${hhmm(e.endTime)}`);
+    if (e.purpose) sub.push(e.purpose);
+    sub.push(`город ${kmT(e.cityKm)}, трасса ${kmT(e.hwKm)}`);
+  }
   if (e.type === 'service') { if (e.works) sub.push(e.works.split('\n')[0]); }
   if (e.type === 'repair') { if (e.problem) title = `Ремонт: ${e.problem}`; }
   if (e.odo) sub.unshift(km(e.odo));
@@ -504,7 +517,7 @@ function entryLine(e, pf) {
 // ---------- Поездка по GPS ----------
 const fmtDur = ms => { const m = Math.floor(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : `${m} мин`; };
 function gpsBody(t, err) {
-  if (!t) return `<p>Нажмите «Начать». Программа сама посчитает километры, а по скорости поделит их на город и трассу (быстрее ${GpsTrip.HW_KMH} км/ч считается трассой).</p>
+  if (!t) return `<p>Нажмите «Начать». Программа сама посчитает километры, а по скорости поделит их на город и трассу (быстрее ${GpsTrip.getHwKmh()} км/ч считается трассой, это меняется в настройках).</p>
     ${Native.is ? `<div class="hint">Можно гасить экран и открыть навигатор: пока в шторке висит «Идёт запись поездки», километры считаются.</div>
     <div class="card"><b>Один раз настройте телефон</b>, иначе Xiaomi/POCO остановит запись при погашенном экране:
       <ol style="margin:6px 0 6px 18px;padding:0">
@@ -535,25 +548,95 @@ function gpsUpdate(t, err) {
   const b = $('#gpsBody'); if (b) b.innerHTML = gpsBody(t, err);
   const hb = $('#gpsHome'); if (hb && t) hb.textContent = `${km(t.city + t.hw)} · ${fmtDur(Date.now() - t.startedAt)}`;
 }
+// ---------- Подробности поездки по GPS: время, скорость, адреса, карта ----------
+const fmtSec = sec => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)} ч ${m % 60} мин` : `${m} мин`; };
+function tripInfo(e) {
+  const kmh = v => v == null ? '—' : `${fmtNum(U.mi() ? v / MI : v, 1)} ${U.mi() ? 'mph' : 'км/ч'}`;
+  const addr = (a, which) => a ? h(a) : `<span class="muted" data-addr="${which}">${e.route && e.route.length ? 'определяю адрес…' : '—'}</span>`;
+  return `<div class="card">
+    ${e.route && e.route.length > 1 ? '<div id="tripMap" class="tripmap"></div>' : ''}
+    <div class="two" style="margin-top:8px"><div><div class="muted">Расстояние</div><b>${kmT(e.distance != null ? e.distance : rnd((e.odo || 0) - (e.startOdo || 0), 2))}</b></div>
+      <div><div class="muted">В пути</div><b>${e.durationSec ? fmtSec(e.durationSec) : '—'}</b></div></div>
+    <div class="two" style="margin-top:6px"><div><div class="muted">Средняя скорость</div><b>${kmh(e.avgKmh)}</b></div>
+      <div><div class="muted">Максимальная</div><b>${kmh(e.maxKmh)}</b></div></div>
+    <div style="margin-top:8px">▶️ ${e.startTime ? hhmm(e.startTime) : ''} <span id="addrStart">${addr(e.startAddr, 'start')}</span></div>
+    <div style="margin-top:4px">⏹ ${e.endTime ? hhmm(e.endTime) : ''} <span id="addrEnd">${addr(e.endAddr, 'end')}</span></div>
+  </div>`;
+}
+
+function showRoute(id, pts) {
+  const el = document.getElementById(id);
+  if (!el || typeof L === 'undefined') return;
+  const map = L.map(el, { zoomControl: false, attributionControl: true });
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png', {
+    maxZoom: 19, subdomains: 'abcd', attribution: '© OpenStreetMap © CARTO' }).addTo(map);
+  const line = L.polyline(pts, { color: '#2563eb', weight: 5 }).addTo(map);
+  L.circleMarker(pts[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#16a34a', fillOpacity: 1 }).addTo(map);
+  L.circleMarker(pts[pts.length - 1], { radius: 7, color: '#fff', weight: 2, fillColor: '#dc2626', fillOpacity: 1 }).addTo(map);
+  map.fitBounds(line.getBounds(), { padding: [20, 20] });
+}
+
+// Адрес по координатам (OpenStreetMap Nominatim). Нужен интернет; без него адрес определится при следующем открытии.
+async function reverseGeocode(lat, lon) {
+  const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=ru&lat=${lat}&lon=${lon}`);
+  if (!r.ok) throw new Error('нет адреса');
+  const j = await r.json(), a = j.address || {};
+  const street = [a.road || a.pedestrian || a.neighbourhood, a.house_number].filter(Boolean).join(' ');
+  const city = a.city || a.town || a.village || a.suburb || '';
+  return [street, city].filter(Boolean).join(', ') || j.display_name || null;
+}
+async function fillAddresses(e) {
+  const pts = e.route; if (!pts || !pts.length) return;
+  const put = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  try {
+    const a1 = e.startAddr || await reverseGeocode(pts[0][0], pts[0][1]);
+    put('addrStart', a1 || '—');
+    await new Promise(r => setTimeout(r, 1100)); // правило сервиса: не чаще 1 запроса в секунду
+    const last = pts[pts.length - 1];
+    const a2 = e.endAddr || await reverseGeocode(last[0], last[1]);
+    put('addrEnd', a2 || '—');
+    e.startAddr = a1; e.endAddr = a2;
+    const saved = S.entries.find(x => x.id === e.id);
+    if (saved && (!saved.startAddr || !saved.endAddr)) await save('entries', { ...saved, startAddr: a1, endAddr: a2 });
+  } catch (err) {
+    put('addrStart', e.startAddr || 'адрес не определён (нет интернета?)'); put('addrEnd', e.endAddr || '');
+  }
+}
+
 async function checkUpdate() {
   toast('Проверяю…');
   try {
     const u = await Native.checkUpdate(APP_BUILD);
     if (!u) return toast(`У вас последняя версия, Build ${APP_BUILD}`);
-    openSheet(`<h3>Есть обновление: Build ${u.build}</h3>${u.notes ? `<p>${h(u.notes)}</p>` : ''}
-      <p class="muted">Скачается файл APK. Откройте его и нажмите «Обновить». Данные сохранятся.</p>
-      <a class="btn block" href="${h(u.url)}" target="_blank" rel="noopener">⬇️ Скачать</a>
-      <button class="btn secondary block" data-act="close">Позже</button>`);
+    S.update = u; updateSheet(u);
   } catch (e) { toast(`Не удалось проверить: ${e.message}`); }
+}
+function updateSheet(u) {
+  openSheet(`<h3>Есть обновление: Build ${u.build}</h3>${u.notes ? `<p>${h(u.notes)}</p>` : ''}
+    ${u.needApk ? `<p class="muted">Это обновление меняет Android-часть, поэтому скачается файл APK. Откройте его и нажмите «Обновить». Данные сохранятся.</p>
+      <a class="btn block" href="${h(u.url)}" target="_blank" rel="noopener">⬇️ Скачать APK</a>`
+    : `<p class="muted">Программа скачает обновление и перезапустится. Данные сохранятся.</p>
+      <button class="btn block" data-act="do-update">🔄 Обновить</button>`}
+    <button class="btn secondary block" data-act="close">Позже</button>`);
+}
+async function doUpdate() {
+  const u = S.update; if (!u) return;
+  toast('Скачиваю обновление…');
+  try { await Native.applyWeb(u); } catch (e) { toast(`Не удалось обновить: ${e.message}`); }
 }
 
 function gpsFinish() {
   const t = GpsTrip.load(); GpsTrip.stop();
   if (!t) return closeSheet();
-  const dist = rnd(t.city + t.hw, 1);
+  const dist = rnd(t.city + t.hw, 2);
   if (dist < 0.1) { GpsTrip.clear(); closeSheet(); render(); return toast('Поездка слишком короткая, не сохранена'); }
   const start = odoNow() || 0;
-  entryForm('trip', null, { gps: true, date: Calc.toISO(new Date(t.startedAt)), startOdo: start, odo: rnd(start + dist, 0), cityKm: rnd(t.city, 1), hwKm: rnd(t.hw, 1), cityPct: Math.round(t.city / dist * 100), note: 'Записано по GPS' });
+  const t0 = (t.first && t.first.t) || t.startedAt, t1 = (t.last && t.last.t) || Date.now();
+  const sec = Math.max(1, Math.round((t1 - t0) / 1000));
+  const pre = { gps: true, id: uid(), date: Calc.toISO(new Date(t0)), startOdo: start, odo: rnd(start + dist, 2), cityKm: rnd(t.city, 2), hwKm: rnd(t.hw, 2),
+    cityPct: Math.round(t.city / dist * 100), note: 'Записано по GPS', startTime: t0, endTime: t1, durationSec: sec,
+    avgKmh: rnd(dist / (sec / 3600), 1), maxKmh: t.maxKmh ? rnd(t.maxKmh, 1) : null, route: t.pts || [] };
+  entryForm('trip', null, pre);
   toast('Проверьте одометр в конце и сохраните');
 }
 
@@ -925,6 +1008,8 @@ function settingsForm() {
     ${field('theme', 'Тема', S.settings.theme, { type: 'select', options: [['auto', 'Как в телефоне'], ['light', 'Светлая'], ['dark', 'Тёмная']] })}
     ${field('distUnit', 'Расстояние', S.settings.distUnit, { type: 'select', options: [['km', 'Километры'], ['mi', 'Мили']] })}
     ${field('volUnit', 'Объём топлива', S.settings.volUnit, { type: 'select', options: [['l', 'Литры'], ['gal', 'Галлоны (США)']] })}
+    ${field('hwKmh', 'Трасса начинается со скорости, км/ч', S.settings.hwKmh || 70, { type: 'number' })}
+    <div class="hint">Для поездок по GPS: участки быстрее этой скорости считаются трассой, медленнее — городом.</div>
     <label class="check"><input type="checkbox" name="tiresEnabled" ${S.settings.tiresEnabled ? 'checked' : ''}> Раздел «Шины»</label>
     ${GDrive.configured() ? `<label class="check"><input type="checkbox" name="driveEnabled" ${S.settings.driveEnabled ? 'checked' : ''}> Копия в Google Диск</label>
       <div class="hint">Копия сохраняется в ваш собственный Google Диск: при первом сохранении выберите свой аккаунт. При открытии приложения, если пора, появится кнопка сохранить копию. После неё все изменения сохраняются в Диск сами, пока приложение открыто.</div>` : ''}
@@ -936,6 +1021,7 @@ function settingsForm() {
     onSubmit: async d => {
       S.settings.currency = d.currency; S.settings.theme = d.theme;
       S.settings.distUnit = d.distUnit; S.settings.volUnit = d.volUnit; S.settings.tiresEnabled = !!d.tiresEnabled;
+      const hw = num(d.hwKmh); if (hw >= 20 && hw <= 200) { S.settings.hwKmh = hw; GpsTrip.setHwKmh(hw); }
       S.settings.driveEnabled = !!d.driveEnabled; if (S.settings.driveEnabled) GDrive.preload();
       if (Native.is) { /* в APK уведомления о сроках пока не поддерживаются */ }
       else if (d.notifications && !S.settings.notifications) S.settings.notifications = await enableNotifications();
@@ -1003,6 +1089,7 @@ function viewHome() {
   const rem = allReminderRows().filter(x => x.st.status === 'over' || x.st.status === 'soon').slice(0, 5);
   const last = [...es].sort((a, b) => b.date.localeCompare(a.date) || (b.odo || 0) - (a.odo || 0)).slice(0, 5);
   let html = '';
+  if (S.update) html += `<button class="card list-item" data-act="show-update" style="width:100%"><span class="ico">🆕</span><span class="grow t">Есть обновление: Build ${S.update.build}<div class="muted">Нажмите, чтобы обновить</div></span></button>`;
   const gt = GpsTrip.load();
   if (gt) html += `<button class="card list-item" data-act="gps-open" style="width:100%"><span class="ico">📍</span><span class="grow t">${GpsTrip.running() ? '🟢 Идёт поездка по GPS' : '⏸ Поездка по GPS не закончена'}<div class="muted" id="gpsHome">${km(gt.city + gt.hw)} · ${fmtDur(Date.now() - gt.startedAt)}</div></span></button>`;
   const lb = S.settings.lastBackup;
@@ -1204,6 +1291,8 @@ document.addEventListener('click', async ev => {
     case 'gps-hide': closeSheet(); return render();
     case 'gps-settings': return Native.openSettings();
     case 'check-update': return checkUpdate();
+    case 'show-update': return S.update && updateSheet(S.update);
+    case 'do-update': return doUpdate();
     case 'gps-cancel': GpsTrip.clear(); closeSheet(); toast('Поездка удалена'); return render();
     case 'new-reminder': return reminderForm();
     case 'edit-reminder': return reminderForm(S.reminders.find(x => x.id === id));
@@ -1268,7 +1357,9 @@ async function start() {
     return;
   }
   applyTheme();
+  GpsTrip.setHwKmh(S.settings.hwKmh || 70);
   render();
+  Native.startup(APP_BUILD).then(u => { if (u) { S.update = u; render(); } }).catch(() => {});
   if (S.settings.notifications && 'serviceWorker' in navigator && !Native.is) registerPeriodic();
   if (S.settings.driveEnabled) GDrive.preload();
   // Просим браузер не удалять данные при нехватке места

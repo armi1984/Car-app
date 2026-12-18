@@ -3,8 +3,8 @@ importScripts('db.js', 'calc.js', 'notify.js');
 // Работа без интернета: файлы приложения сохраняются в телефоне.
 // При наличии интернета всегда берётся свежая версия, поэтому обновления приходят сами.
 // Номер должен совпадать с APP_BUILD в app.js
-const CACHE = 'car-app-build-13';
-const FILES = ['./', 'index.html', 'vendor/capacitor/capacitor.js', 'native.js', 'styles.css', 'db.js', 'calc.js', 'notify.js', 'ocr.js', 'gdrive.js', 'gps.js', 'app.js', 'manifest.webmanifest',
+const CACHE = 'car-app-build-14';
+const FILES = ['./', 'index.html', 'vendor/capacitor/capacitor.js', 'native.js', 'styles.css', 'db.js', 'calc.js', 'notify.js', 'ocr.js', 'gdrive.js', 'gps.js', 'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

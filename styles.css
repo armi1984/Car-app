@@ -86,3 +86,5 @@ table.cmp tr.cur td { font-weight: 600; }
 .split { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--line); margin: 10px 0 6px; }
 .split i { display: block; height: 100%; background: var(--accent); }
 label.f input[type=range] { padding: 0; border: 0; background: none; accent-color: var(--accent); height: 32px; }
+
+.tripmap{height:220px;border-radius:12px;overflow:hidden;margin:-4px -4px 4px;background:#e5e7eb}
