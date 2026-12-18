@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 21;
+const APP_BUILD = 22;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -647,9 +647,13 @@ async function checkUpdate() {
   } catch (e) { toast(`Не удалось проверить: ${e.message}`); }
 }
 function updateSheet(u) {
+  const apkBtn = u.inApp
+    ? `<p class="muted">Это обновление меняет Android-часть. Программа скачает его сама, а Android спросит «Обновить приложение?». Нажмите «Обновить». Данные сохранятся.</p>
+      <button class="btn block" data-act="do-apk-update">🔄 Обновить</button><div class="muted" id="apkProgress" style="text-align:center"></div>`
+    : `<p class="muted">Это обновление меняет Android-часть, поэтому скачается файл APK. Откройте его и нажмите «Обновить». Данные сохранятся.</p>
+      <a class="btn block" href="${h(u.url)}" target="_blank" rel="noopener">⬇️ Скачать APK</a>`;
   openSheet(`<h3>Есть обновление: Build ${u.build}</h3>${u.notes ? `<p>${h(u.notes)}</p>` : ''}
-    ${u.needApk ? `<p class="muted">Это обновление меняет Android-часть, поэтому скачается файл APK. Откройте его и нажмите «Обновить». Данные сохранятся.</p>
-      <a class="btn block" href="${h(u.url)}" target="_blank" rel="noopener">⬇️ Скачать APK</a>`
+    ${u.needApk ? apkBtn
     : `<p class="muted">Программа скачает обновление и перезапустится. Данные сохранятся.</p>
       <button class="btn block" data-act="do-update">🔄 Обновить</button>`}
     <button class="btn secondary block" data-act="close">Позже</button>`);
@@ -658,10 +662,25 @@ async function doUpdate() {
   const u = S.update; if (!u) return;
   toast('Скачиваю обновление…');
   try { await Native.applyWeb(u); } catch (e) {
-    // Не вышло без APK: предлагаем скачать APK, чтобы человек не застрял
-    toast('Не удалось обновить без APK, скачайте APK');
+    // Не вышло без APK: предлагаем APK, чтобы человек не застрял
+    toast('Не удалось обновить без APK, нужен APK');
     if (u.apkUrl) updateSheet({ ...u, needApk: true, url: u.apkUrl });
   }
+}
+async function doApkUpdate() {
+  const u = S.update; if (!u) return;
+  const btn = $('#sheet [data-act=do-apk-update]'), pr = $('#apkProgress');
+  if (btn) btn.disabled = true;
+  if (pr) pr.textContent = 'Скачиваю…';
+  try {
+    await Native.installApk(u, p => { const el = $('#apkProgress'); if (el) el.textContent = `Скачиваю… ${p}%`; });
+    if (pr) pr.textContent = 'Нажмите «Обновить» в окне Android';
+  } catch (e) {
+    if (pr) pr.textContent = '';
+    toast(e.code === 'NO_PERMISSION' ? 'Разрешите программе устанавливать обновления и нажмите ещё раз' : (e.message || 'Не удалось обновить'));
+    // Запасной путь: скачать APK через браузер
+    if (e.code !== 'NO_PERMISSION') updateSheet({ ...u, inApp: false, url: u.apkUrl });
+  } finally { const b = $('#sheet [data-act=do-apk-update]'); if (b) b.disabled = false; }
 }
 
 function gpsFinish() {
@@ -1389,6 +1408,7 @@ document.addEventListener('click', async ev => {
     case 'check-update': return checkUpdate();
     case 'show-update': return S.update && updateSheet(S.update);
     case 'do-update': return doUpdate();
+    case 'do-apk-update': return doApkUpdate();
     case 'gps-cancel': GpsTrip.clear(); closeSheet(); toast('Поездка удалена'); return render();
     case 'new-reminder': return reminderForm();
     case 'edit-reminder': return reminderForm(S.reminders.find(x => x.id === id));

@@ -10,7 +10,7 @@ const Native = (() => {
       ? (o, cb) => Promise.resolve(cap.nativeCallback(name, m, o, cb))
       : o => cap.nativePromise(name, m, o || {}) });
   };
-  const Geo = plugin('BackgroundGeolocation'), Fs = plugin('Filesystem'), Share = plugin('Share'), Auth = plugin('DriveAuth'), Upd = plugin('CapacitorUpdater');
+  const Geo = plugin('BackgroundGeolocation'), Fs = plugin('Filesystem'), Share = plugin('Share'), Auth = plugin('DriveAuth'), Upd = plugin('CapacitorUpdater'), Apk = plugin('ApkUpdate');
 
   // Адрес, где лежит последняя версия APK и её номер сборки
   const UPDATE_BASE = 'https://armi1984.github.io/Car-app/apk/';
@@ -52,12 +52,20 @@ const Native = (() => {
     const nb = await getNativeBuild();
     const needApk = !v.web || !v.checksum || (v.apkBuild || 0) > nb;
     const apkUrl = UPDATE_BASE + (v.file || 'car-app.apk') + '?v=' + v.build;
-    return { ...v, needApk, apkUrl, url: needApk ? apkUrl : UPDATE_BASE + v.web };
+    // С Build 22 в APK есть свой модуль ApkUpdate: скачивает APK и сразу открывает окно «Обновить приложение?»
+    return { ...v, needApk, apkUrl, inApp: nb >= 22, url: needApk ? apkUrl : UPDATE_BASE + v.web };
   }
   // Скачать новую программу и сразу перезапуститься в ней. Данные не трогаются.
   async function applyWeb(u) {
     const b = await Upd.download({ url: u.url, version: String(u.build), checksum: u.checksum });
     await Upd.set({ id: b.id });
+  }
+  // Скачать новый APK внутри программы и открыть системное окно установки (одно нажатие «Обновить»)
+  async function installApk(u, onProgress) {
+    let sub = null;
+    try { if (onProgress && Apk.addListener) sub = await Apk.addListener('progress', p => onProgress(p.percent)); } catch (e) { /* без процентов */ }
+    try { await Apk.install({ url: u.apkUrl, sha256: u.apkChecksum || '' }); }
+    finally { try { if (sub) Promise.resolve(sub.remove()).catch(() => {}); } catch (e) { /* ничего */ } }
   }
   // При каждом запуске: сообщить, что программа запустилась нормально (иначе откат), и проверить обновления
   async function startup(build) {
@@ -79,5 +87,5 @@ const Native = (() => {
   }
   const driveSignOut = (token, email) => Auth.signOut({ token, email }).catch(() => {});
 
-  return { is, startup, applyWeb, driveToken, driveSignOut, watch, unwatch, openSettings, shareFile, checkUpdate };
+  return { is, startup, applyWeb, installApk, driveToken, driveSignOut, watch, unwatch, openSettings, shareFile, checkUpdate };
 })();
