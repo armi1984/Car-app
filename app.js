@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 14;
+const APP_BUILD = 15;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -564,16 +564,46 @@ function tripInfo(e) {
   </div>`;
 }
 
-function showRoute(id, pts) {
+// Карта маршрута: MapLibre (грузится только когда нужна) и бесплатная карта OpenFreeMap с русскими подписями
+let mapLibP = null;
+function loadMapLib() {
+  if (window.maplibregl) return Promise.resolve();
+  if (mapLibP) return mapLibP;
+  mapLibP = new Promise((res, rej) => {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'vendor/maplibre/maplibre-gl.css'; document.head.appendChild(css);
+    const sc = document.createElement('script'); sc.src = 'vendor/maplibre/maplibre-gl.js';
+    sc.onload = () => res(); sc.onerror = () => { mapLibP = null; rej(new Error('карта не загрузилась')); };
+    document.head.appendChild(sc);
+  });
+  return mapLibP;
+}
+async function showRoute(id, pts) {
+  try { await loadMapLib(); } catch (e) { return; }
   const el = document.getElementById(id);
-  if (!el || typeof L === 'undefined') return;
-  const map = L.map(el, { zoomControl: false, attributionControl: true });
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png', {
-    maxZoom: 19, subdomains: 'abcd', attribution: '© OpenStreetMap © CARTO' }).addTo(map);
-  const line = L.polyline(pts, { color: '#2563eb', weight: 5 }).addTo(map);
-  L.circleMarker(pts[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#16a34a', fillOpacity: 1 }).addTo(map);
-  L.circleMarker(pts[pts.length - 1], { radius: 7, color: '#fff', weight: 2, fillColor: '#dc2626', fillOpacity: 1 }).addTo(map);
-  map.fitBounds(line.getBounds(), { padding: [20, 20] });
+  if (!el || !window.maplibregl) return;
+  const coords = pts.map(([lat, lon]) => [lon, lat]);
+  const b = coords.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
+  let map;
+  try {
+    map = new maplibregl.Map({ container: el, style: 'https://tiles.openfreemap.org/styles/liberty', bounds: b, fitBoundsOptions: { padding: 30 },
+      attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false });
+  } catch (e) { el.innerHTML = '<div class="muted" style="padding:12px">Карта не поддерживается на этом телефоне</div>'; return; }
+  el._map = map;
+  map.on('load', () => {
+    // Подписи по-русски, где они есть в OpenStreetMap
+    for (const l of map.getStyle().layers) {
+      const tf = l.type === 'symbol' && map.getLayoutProperty(l.id, 'text-field');
+      if (tf && /name/.test(JSON.stringify(tf)) && !/ref/.test(JSON.stringify(tf))) {
+        try { map.setLayoutProperty(l.id, 'text-field', ['coalesce', ['get', 'name:ru'], ['get', 'name']]); } catch (e) { /* слой без названий */ }
+      }
+    }
+    map.addSource('route', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: coords } } });
+    map.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#2563eb', 'line-width': 5 } });
+    map.addSource('ends', { type: 'geojson', data: { type: 'FeatureCollection', features: [
+      { type: 'Feature', properties: { c: '#16a34a' }, geometry: { type: 'Point', coordinates: coords[0] } },
+      { type: 'Feature', properties: { c: '#dc2626' }, geometry: { type: 'Point', coordinates: coords[coords.length - 1] } }] } });
+    map.addLayer({ id: 'ends', type: 'circle', source: 'ends', paint: { 'circle-radius': 7, 'circle-color': ['get', 'c'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+  });
 }
 
 // Адрес по координатам (OpenStreetMap Nominatim). Нужен интернет; без него адрес определится при следующем открытии.
