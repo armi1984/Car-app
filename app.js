@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 24;
+const APP_BUILD = 25;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -738,7 +738,12 @@ async function pollNativeTrip() {
     else if (!!el !== !!st.active && S.tab === 'home' && $('#sheet').classList.contains('hidden')) render();
   } catch (e) { /* ничего */ }
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { importNativeTrips(); pollNativeTrip(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  importNativeTrips(); pollNativeTrip();
+  // вернулись из настроек телефона — обновить галочки разрешений
+  if (document.getElementById('autoTripHead')) autoTripSheet();
+});
 setInterval(() => { if (document.visibilityState === 'visible') pollNativeTrip(); }, 5000);
 
 // Настройка автозаписи: магнитола и разрешения
@@ -746,7 +751,7 @@ async function autoTripSheet() {
   let st;
   try { st = await Native.trips.setup(); } catch (e) { return toast(e.code === 'OLD_APK' ? 'Нужно обновить программу (новый APK)' : e.message); }
   const row = (ok, text, act, btn) => `<div class="row" style="margin:8px 0"><span class="grow">${ok ? '✅' : '⚠️'} ${text}</span>${ok ? '' : `<button class="btn secondary small" data-act="${act}">${btn}</button>`}</div>`;
-  openSheet(`<h3>🚗 Автозапись поездок</h3>
+  openSheet(`<h3 id="autoTripHead">🚗 Автозапись поездок</h3>
     <p class="muted">Телефон подключился к магнитоле по Bluetooth — запись поездки начинается сама. Отключился больше чем на 2 минуты — поездка заканчивается и появляется в журнале, когда вы откроете программу.</p>
     <div class="card"><div class="row"><span class="grow">Магнитола: <b>${st.name ? h(st.name) : 'не выбрана'}</b></span><button class="btn secondary small" data-act="bt-pick">${st.name ? 'Сменить' : 'Выбрать'}</button></div>
       ${st.name ? '<button class="btn secondary small" data-act="bt-off" style="margin-top:8px">Выключить автозапись</button>' : ''}</div>
