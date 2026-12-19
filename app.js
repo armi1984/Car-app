@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 22;
+const APP_BUILD = 23;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -144,6 +144,7 @@ function dataChanged() {
   dataChanged._t = setTimeout(async () => {
     await saveSettings();
     if (S.settings.driveEnabled && GDrive.hasToken()) driveSave(true);
+    if (S.autoBackup && S.autoBackup.autoBackup) Native.trips.saveBackup({ json: JSON.stringify(backupData()) }).catch(() => {});
   }, 3000);
 }
 
@@ -683,19 +684,89 @@ async function doApkUpdate() {
   } finally { const b = $('#sheet [data-act=do-apk-update]'); if (b) b.disabled = false; }
 }
 
-function gpsFinish() {
-  const t = GpsTrip.load(); GpsTrip.stop();
-  if (!t) return closeSheet();
+// Из записанного трека: готовая поездка (одометр в начале — последний известный пробег)
+function tripFromTrack(t, note) {
   const dist = rnd(t.city + t.hw, 2);
-  if (dist < 0.1) { GpsTrip.clear(); closeSheet(); render(); return toast('Поездка слишком короткая, не сохранена'); }
+  if (dist < 0.1) return null;
   const start = odoNow() || 0;
   const t0 = (t.first && t.first.t) || t.startedAt, t1 = (t.last && t.last.t) || Date.now();
   const sec = Math.max(1, Math.round((t1 - t0) / 1000));
-  const pre = { gps: true, id: uid(), date: Calc.toISO(new Date(t0)), startOdo: start, odo: rnd(start + dist, 2), cityKm: rnd(t.city, 2), hwKm: rnd(t.hw, 2),
-    cityPct: Math.round(t.city / dist * 100), note: 'Записано по GPS', startTime: t0, endTime: t1, durationSec: sec,
+  return { gps: true, id: uid(), date: Calc.toISO(new Date(t0)), startOdo: start, odo: rnd(start + dist, 2), cityKm: rnd(t.city, 2), hwKm: rnd(t.hw, 2),
+    cityPct: Math.round(t.city / dist * 100), note, startTime: t0, endTime: t1, durationSec: sec, distance: dist, tag: 'personal',
     avgKmh: rnd(dist / (sec / 3600), 1), maxKmh: t.maxKmh ? rnd(t.maxKmh, 1) : null, route: t.pts || [] };
+}
+function gpsFinish() {
+  const t = GpsTrip.load(); GpsTrip.stop();
+  if (!t) return closeSheet();
+  const pre = tripFromTrack(t, 'Записано по GPS');
+  if (!pre) { GpsTrip.clear(); closeSheet(); render(); return toast('Поездка слишком короткая, не сохранена'); }
+  delete pre.distance;
   entryForm('trip', null, pre);
   toast('Проверьте одометр в конце и сохраните');
+}
+
+// ---------- Поездки, записанные без открытой программы (Bluetooth магнитолы или ярлык «Поездка») ----------
+let importing = false;
+async function importNativeTrips() {
+  if (importing || !car() || !(await Native.hasTrips())) return;
+  importing = true;
+  try {
+    const { trips } = await Native.trips.pending();
+    let added = 0, km = 0;
+    for (const nt of trips || []) {
+      let t = { startedAt: nt.startedAt || +nt.id, city: 0, hw: 0, gapSec: 0, last: null };
+      for (const p of nt.points || []) t = GpsTrip.addPoint(t, p);
+      const o = tripFromTrack(t, nt.source === 'bt' ? 'Записано автоматически (Bluetooth)' : 'Записано по GPS (ярлык)');
+      if (o) {
+        await save('entries', { ...o, carId: S.settings.carId, type: 'trip', amount: 0 });
+        added++; km += o.distance;
+      }
+      await Native.trips.clear({ id: nt.id });
+    }
+    if (added) { toast(added === 1 ? `Добавлена поездка ${kmT(km)}` : `Добавлено поездок: ${added}, всего ${kmT(km)}`); render(); }
+  } catch (e) { /* старый APK или нет файлов */ } finally { importing = false; }
+}
+async function pollNativeTrip() {
+  if (!(await Native.hasTrips())) return;
+  try {
+    const st = await Native.trips.status();
+    const was = S.nativeTrip && S.nativeTrip.active;
+    S.nativeTrip = st;
+    if (was && !st.active) setTimeout(importNativeTrips, 800);
+    const el = document.getElementById('ntHome');
+    if (el && st.active) el.textContent = `${kmT(rnd(st.distKm, 2))} · ${fmtDur(Date.now() - st.startedAt)}`;
+    else if (!!el !== !!st.active && S.tab === 'home' && $('#sheet').classList.contains('hidden')) render();
+  } catch (e) { /* ничего */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { importNativeTrips(); pollNativeTrip(); } });
+setInterval(() => { if (document.visibilityState === 'visible') pollNativeTrip(); }, 5000);
+
+// Настройка автозаписи: магнитола и разрешения
+async function autoTripSheet() {
+  let st;
+  try { st = await Native.trips.setup(); } catch (e) { return toast(e.code === 'OLD_APK' ? 'Нужно обновить программу (новый APK)' : e.message); }
+  const row = (ok, text, act, btn) => `<div class="row" style="margin:8px 0"><span class="grow">${ok ? '✅' : '⚠️'} ${text}</span>${ok ? '' : `<button class="btn secondary small" data-act="${act}">${btn}</button>`}</div>`;
+  openSheet(`<h3>🚗 Автозапись поездок</h3>
+    <p class="muted">Телефон подключился к магнитоле по Bluetooth — запись поездки начинается сама. Отключился больше чем на 2 минуты — поездка заканчивается и появляется в журнале, когда вы откроете программу.</p>
+    <div class="card"><div class="row"><span class="grow">Магнитола: <b>${st.name ? h(st.name) : 'не выбрана'}</b></span><button class="btn secondary small" data-act="bt-pick">${st.name ? 'Сменить' : 'Выбрать'}</button></div>
+      ${st.name ? '<button class="btn secondary small" data-act="bt-off" style="margin-top:8px">Выключить автозапись</button>' : ''}</div>
+    <div class="card"><b>Разрешения</b>
+      ${row(st.bgLocation, 'Геолокация «Разрешить всегда»', 'bt-loc', 'Разрешить')}
+      ${row(st.battery, 'Батарея без ограничений', 'bt-battery', 'Снять')}
+      ${row(st.notifications, 'Уведомления', 'bt-appsettings', 'Открыть')}
+      <div class="hint">На Xiaomi/POCO ещё включите «Автозапуск»: Настройки → Приложения → Учёт автомобиля → Автозапуск.</div>
+      <button class="btn secondary block" data-act="bt-appsettings">Открыть настройки приложения</button></div>
+    <div class="hint">Ещё можно начать запись ярлыком: подержите палец на значке программы и выберите «Поездка» (можно перетащить на рабочий стол).</div>
+    <button class="btn secondary block" data-act="close">Готово</button>`);
+}
+async function btPick() {
+  try {
+    const r = await Native.trips.devices();
+    if (!r.devices.length) return toast(r.enabled ? 'Нет сопряжённых устройств. Сначала подключите телефон к магнитоле.' : 'Включите Bluetooth и нажмите ещё раз');
+    openSheet(`<h3>Выберите магнитолу</h3><p class="muted">Список устройств, с которыми телефон уже соединялся.</p>
+      ${r.devices.map(d => `<button class="list-item" data-act="bt-set" data-mac="${h(d.mac)}" data-name="${h(d.name)}"><span class="ico">🔊</span><span class="grow t">${h(d.name)}</span></button>`).join('')}
+      <button class="btn secondary block" data-act="bt-setup">Назад</button>`);
+  } catch (e) { toast(e.code === 'NO_PERMISSION' ? 'Разрешите доступ к Bluetooth (устройства поблизости)' : e.message); }
 }
 
 function addMenu() {
@@ -1021,6 +1092,32 @@ async function driveSave(silent) {
   }
 }
 
+// Ежедневная автокопия в Google Диск в фоне (APK Build 23+): программа кладёт свежую копию в файл, Android отправляет её раз в день
+async function syncAutoBackupFile() {
+  S.hasTrips = await Native.hasTrips();
+  if (!S.hasTrips) return;
+  try {
+    const st = await Native.trips.setup();
+    S.autoBackup = st;
+    if (st.autoBackup) await Native.trips.saveBackup({ json: JSON.stringify(backupData()) });
+    if (st.driveLast && (!S.settings.lastDrive || st.driveLast > S.settings.lastDrive)) { S.settings.lastDrive = st.driveLast; S.settings.lastBackup = st.driveLast.slice(0, 10); await saveSettings(); }
+  } catch (e) { /* ничего */ }
+  if ($('#sheet').classList.contains('hidden')) render();
+}
+async function toggleAutoBackup(on) {
+  try {
+    if (on) {
+      await driveLogin(false); // доступ к Диску выдаётся один раз здесь, дальше Android берёт его сам
+      await Native.trips.saveBackup({ json: JSON.stringify(backupData()) });
+    }
+    await Native.trips.setAutoBackup({ on, account: S.settings.driveAccount || '' });
+    if (on) await Native.trips.backupNow();
+    S.autoBackup = { ...(S.autoBackup || {}), autoBackup: on };
+    toast(on ? 'Автокопия включена: раз в день, даже если программа закрыта' : 'Автокопия выключена');
+  } catch (e) { toast(`Не удалось: ${e.message}`); }
+  render();
+}
+
 async function driveLoad() {
   try {
     await driveLogin(false);
@@ -1149,6 +1246,7 @@ function viewHome() {
   let html = '';
   if (S.update) html += `<button class="card list-item" data-act="show-update" style="width:100%"><span class="ico">🆕</span><span class="grow t">Есть обновление: Build ${S.update.build}<div class="muted">Нажмите, чтобы обновить</div></span></button>`;
   const gt = GpsTrip.load();
+  if (S.nativeTrip && S.nativeTrip.active) html += `<div class="card list-item" style="width:100%"><span class="ico">🚗</span><span class="grow t">🟢 Идёт поездка${S.nativeTrip.source === 'bt' ? ' (Bluetooth)' : ''}<div class="muted" id="ntHome">${kmT(rnd(S.nativeTrip.distKm, 2))} · ${fmtDur(Date.now() - S.nativeTrip.startedAt)}</div></span><button class="btn small" data-act="nt-stop">Закончить</button></div>`;
   if (gt) html += `<button class="card list-item" data-act="gps-open" style="width:100%"><span class="ico">📍</span><span class="grow t">${GpsTrip.running() ? '🟢 Идёт поездка по GPS' : '⏸ Поездка по GPS не закончена'}<div class="muted" id="gpsHome">${km(gt.city + gt.hw)} · ${fmtDur(Date.now() - gt.startedAt)}</div></span></button>`;
   const lb = S.settings.lastBackup;
   const daysSince = lb ? Math.round((new Date(today()) - new Date(lb)) / 86400000) : null;
@@ -1361,9 +1459,12 @@ function viewMore() {
         <div class="muted">Google Диск: ${S.settings.lastDrive ? `последняя копия ${fmtDate(S.settings.lastDrive.slice(0, 10))}` : 'копии ещё нет'}</div>
         <button class="btn block" data-act="drive-save">☁️ Сохранить в Google Диск</button>
         <button class="btn secondary block" data-act="drive-load">☁️ Загрузить из Google Диска</button>
+        ${S.hasTrips ? `<label class="check" style="margin-top:10px"><input type="checkbox" data-act="auto-backup" ${S.autoBackup && S.autoBackup.autoBackup ? 'checked' : ''}> Автокопия раз в день, даже если программа закрыта</label>
+          ${S.autoBackup && S.autoBackup.driveError && S.autoBackup.autoBackup ? `<div class="hint">Последняя автокопия не удалась: ${h(S.autoBackup.driveError)}</div>` : ''}` : ''}
         <button class="btn secondary block" data-act="drive-switch">🔄 ${S.settings.driveAccount ? 'Сменить аккаунт Google' : 'Выбрать аккаунт Google'}</button>` : ''}
     </div>
     <h2>Прочее</h2>
+    ${S.hasTrips ? '<button class="list-item" data-act="auto-trip"><span class="ico">🚗</span><span class="grow t">Автозапись поездок по Bluetooth<div class="muted" style="font-size:12px">магнитола, разрешения, ярлык «Поездка»</div></span></button>' : ''}
     ${S.settings.tiresEnabled && car() ? '<button class="list-item" data-act="tires"><span class="ico">🛞</span><span class="grow t">Шины</span></button>' : ''}
     <button class="list-item" data-act="settings"><span class="ico">⚙️</span><span class="grow t">Настройки: валюта, единицы, шины, тема</span></button>
     ${Native.is ? '<button class="btn secondary block" data-act="check-update">🔄 Проверить обновления</button>' : ''}
@@ -1400,6 +1501,16 @@ document.addEventListener('click', async ev => {
     case 'edit-entry': { const e = S.entries.find(x => x.id === id); return e && entryForm(e.type, e); }
     case 'odo': return car() && odoForm();
     case 'gps-open': return gpsSheet();
+    case 'auto-trip': return autoTripSheet();
+    case 'bt-setup': return autoTripSheet();
+    case 'bt-pick': return btPick();
+    case 'bt-set': await Native.trips.setDevice({ mac: el.dataset.mac, name: el.dataset.name }); toast(`Магнитола: ${el.dataset.name}`); return autoTripSheet();
+    case 'bt-off': await Native.trips.setDevice({ mac: '' }); toast('Автозапись выключена'); return autoTripSheet();
+    case 'bt-loc': try { await Native.trips.requestLocation(); } catch (e) { toast('Нужен доступ к геолокации'); } return autoTripSheet();
+    case 'bt-battery': await Native.trips.requestBattery().catch(() => {}); return;
+    case 'bt-appsettings': await Native.trips.openAppSettings().catch(() => {}); return;
+    case 'nt-stop': await Native.trips.stop().catch(() => {}); toast('Заканчиваю поездку…'); setTimeout(() => { pollNativeTrip(); importNativeTrips(); }, 1200); return;
+    case 'auto-backup': return toggleAutoBackup(el.checked);
     case 'gps-start': GpsTrip.start(gpsUpdate); return gpsSheet();
     case 'gps-pause': GpsTrip.stop(); return gpsSheet();
     case 'gps-finish': return gpsFinish();
@@ -1478,6 +1589,7 @@ async function start() {
   GpsTrip.setHwKmh(S.settings.hwKmh || 70);
   render();
   Native.startup(APP_BUILD).then(u => { if (u) { S.update = u; render(); } }).catch(() => {});
+  importNativeTrips(); pollNativeTrip(); syncAutoBackupFile();
   if (S.settings.notifications && 'serviceWorker' in navigator && !Native.is) registerPeriodic();
   if (S.settings.driveEnabled) GDrive.preload();
   // Просим браузер не удалять данные при нехватке места

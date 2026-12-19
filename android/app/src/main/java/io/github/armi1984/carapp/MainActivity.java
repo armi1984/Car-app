@@ -1,6 +1,7 @@
 package io.github.armi1984.carapp;
 
 import android.Manifest;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -11,10 +12,14 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
 
+    // Ярлык «Поездка» на рабочем столе и уведомление «Начать запись поездки?»
+    static final String ACTION_TRIP = "io.github.armi1984.carapp.TRIP";
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(DriveAuthPlugin.class);
         registerPlugin(ApkUpdatePlugin.class);
+        registerPlugin(CarTripsPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         // Android 13+: без разрешения на уведомления не видно «Идёт запись поездки»
@@ -22,5 +27,21 @@ public class MainActivity extends BridgeActivity {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, new String[] { Manifest.permission.POST_NOTIFICATIONS }, 1001);
         }
+        handleTrip(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleTrip(intent);
+    }
+
+    private void handleTrip(Intent intent) {
+        if (intent == null || !ACTION_TRIP.equals(intent.getAction())) return;
+        intent.setAction(Intent.ACTION_MAIN); // чтобы при повороте экрана не начать вторую поездку
+        if (TripService.running) return;
+        String src = intent.getStringExtra(TripService.EXTRA_SOURCE);
+        Intent s = new Intent(this, TripService.class).setAction(TripService.ACTION_START).putExtra(TripService.EXTRA_SOURCE, src != null ? src : "manual");
+        try { ContextCompat.startForegroundService(this, s); } catch (Exception e) { /* не вышло — кнопка GPS в программе */ }
     }
 }
