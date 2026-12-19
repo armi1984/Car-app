@@ -10,7 +10,7 @@ const Native = (() => {
       ? (o, cb) => Promise.resolve(cap.nativeCallback(name, m, o, cb))
       : o => cap.nativePromise(name, m, o || {}) });
   };
-  const Geo = plugin('BackgroundGeolocation'), Fs = plugin('Filesystem'), Share = plugin('Share'), Auth = plugin('DriveAuth'), Upd = plugin('CapacitorUpdater'), Apk = plugin('ApkUpdate');
+  const Geo = plugin('BackgroundGeolocation'), Fs = plugin('Filesystem'), Share = plugin('Share'), Auth = plugin('DriveAuth'), Upd = plugin('CapacitorUpdater'), Apk = plugin('ApkUpdate'), Car = plugin('CarTrips');
 
   // Адрес, где лежит последняя версия APK и её номер сборки
   const UPDATE_BASE = 'https://armi1984.github.io/Car-app/apk/';
@@ -67,6 +67,12 @@ const Native = (() => {
     try { await Apk.install({ url: u.apkUrl, sha256: u.apkChecksum || '' }); }
     finally { try { if (sub) Promise.resolve(sub.remove()).catch(() => {}); } catch (e) { /* ничего */ } }
   }
+  // С Build 23: поездки по Bluetooth, ярлык «Поездка» и ежедневная копия в Google Диск (модуль CarTrips)
+  const hasTrips = async () => is && (await getNativeBuild()) >= 23;
+  const trips = new Proxy({}, { get: (_, m) => async o => {
+    if (!(await hasTrips())) throw Object.assign(new Error('нужен новый APK'), { code: 'OLD_APK' });
+    return Car[m](o || {});
+  } });
   // При каждом запуске: сообщить, что программа запустилась нормально (иначе откат), и проверить обновления
   async function startup(build) {
     if (!is) return null;
@@ -87,5 +93,5 @@ const Native = (() => {
   }
   const driveSignOut = (token, email) => Auth.signOut({ token, email }).catch(() => {});
 
-  return { is, startup, applyWeb, installApk, driveToken, driveSignOut, watch, unwatch, openSettings, shareFile, checkUpdate };
+  return { is, startup, applyWeb, installApk, hasTrips, trips, driveToken, driveSignOut, watch, unwatch, openSettings, shareFile, checkUpdate };
 })();

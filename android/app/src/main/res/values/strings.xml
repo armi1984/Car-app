@@ -7,4 +7,6 @@
     <string name="capacitor_background_geolocation_notification_channel_name">Запись поездки</string>
     <string name="capacitor_background_geolocation_notification_icon">drawable/ic_tracking</string>
     <string name="capacitor_background_geolocation_notification_color">#2563EB</string>
+    <string name="shortcut_trip">Поездка</string>
+    <string name="shortcut_trip_long">Начать запись поездки</string>
 </resources>
