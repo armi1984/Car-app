@@ -26,6 +26,7 @@
 
 | Сборка | Что изменилось |
 | --- | --- |
+| Build 26 | Подготовка к Google Play: окно-пояснение перед геолокацией «всегда», версия для Play без скачивания APK из программы |
 | Build 25 | Окно «Автозапись поездок» само обновляет галочки разрешений после возврата из настроек телефона |
 | Build 24 | Окно подстраивается под экран телефона: верх не заезжает под часы, нижние кнопки не под кнопки телефона (APK) |
 | Build 23 | APK: автозапись поездок по Bluetooth магнитолы, ярлык «Поездка», ежедневная автокопия в Google Диск |
@@ -63,8 +64,10 @@
 ```
 npm install
 npm run sync                      # копирует веб-файлы в www/ и в android/
-cd android && ./gradlew assembleRelease
-cp app/build/outputs/apk/release/app-release.apk ../apk/car-app.apk
+cd android && ./gradlew assembleSiteRelease
+cp app/build/outputs/apk/site/release/app-site-release.apk ../apk/car-app.apk
+# Версия для Google Play (AAB, без REQUEST_INSTALL_PACKAGES и модуля ApkUpdate):
+./gradlew bundlePlayRelease   # → app/build/outputs/bundle/playRelease/app-play-release.aab
 ```
 
 Ключ подписи хранится вне репозитория (`android/keystore.properties` или переменные `CARAPP_STOREFILE` и т. д.). Все обновления нужно подписывать тем же ключом, иначе Android не поставит их поверх. После сборки поднимите `build` в `apk/version.json`: по нему приложение узнаёт об обновлении.
@@ -78,4 +81,4 @@ npm run web                                  # собрать www/
 rm -f apk/web-*.zip && (cd www && zip -qr -X ../apk/web-N.zip .)
 ```
 
-В `apk/version.json`: `build` — номер новой сборки, `web` — имя архива, `apkBuild` — номер последней сборки, где менялась Android-часть (тогда приложение предложит скачать APK), `file` — APK.
+В `apk/version.json`: `build` — номер новой сборки, `web` — имя архива, `apkBuild` — номер последней сборки, где менялась Android-часть (тогда приложение предложит скачать APK), `file` — APK, `playBuild` — последняя сборка, выложенная в Google Play (версия из Play предлагает обновиться через Play только когда `playBuild` больше её номера).

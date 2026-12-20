@@ -14,6 +14,7 @@ const Native = (() => {
 
   // Адрес, где лежит последняя версия APK и её номер сборки
   const UPDATE_BASE = 'https://armi1984.github.io/Car-app/apk/';
+  const PLAY_URL = 'https://play.google.com/store/apps/details?id=io.github.armi1984.carapp';
 
   // Запись GPS в фоне: в шторке висит уведомление, работает при погашенном экране
   async function watch(onPoint, onError) {
@@ -50,6 +51,9 @@ const Native = (() => {
     const v = await r.json();
     if (!(v.build > build)) return null;
     const nb = await getNativeBuild();
+    // Версия из Google Play (с Build 26 в ней нет модуля ApkUpdate): Android-часть обновляется только через Play
+    const store = nb >= 26 && !!(cap.isPluginAvailable && !cap.isPluginAvailable('ApkUpdate'));
+    if (store && (v.apkBuild || 0) > nb) return (v.playBuild || 0) > nb ? { ...v, needApk: true, store: true, url: PLAY_URL } : null;
     const needApk = !v.web || !v.checksum || (v.apkBuild || 0) > nb;
     const apkUrl = UPDATE_BASE + (v.file || 'car-app.apk') + '?v=' + v.build;
     // С Build 22 в APK есть свой модуль ApkUpdate: скачивает APK и сразу открывает окно «Обновить приложение?»
