@@ -18,7 +18,10 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(DriveAuthPlugin.class);
-        registerPlugin(ApkUpdatePlugin.class);
+        // Модуль скачивания APK есть только в версии с сайта (в версии для Google Play его нет)
+        try {
+            registerPlugin(Class.forName("io.github.armi1984.carapp.ApkUpdatePlugin").asSubclass(com.getcapacitor.Plugin.class));
+        } catch (ClassNotFoundException e) { /* версия для Google Play */ }
         registerPlugin(CarTripsPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);

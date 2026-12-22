@@ -34,6 +34,13 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Две версии из одного кода: site — APK с сайта (сама скачивает новые APK),
+    // play — для Google Play (обновления APK только через Play, без REQUEST_INSTALL_PACKAGES)
+    flavorDimensions = ["store"]
+    productFlavors {
+        site { dimension "store" }
+        play { dimension "store" }
+    }
     signingConfigs {
         release {
             if (sp('storeFile')) {

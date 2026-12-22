@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 25;
+const APP_BUILD = 26;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -648,7 +648,10 @@ async function checkUpdate() {
   } catch (e) { toast(`Не удалось проверить: ${e.message}`); }
 }
 function updateSheet(u) {
-  const apkBtn = u.inApp
+  const apkBtn = u.store
+    ? `<p class="muted">Это обновление приходит через Google Play. Откройте Play и нажмите «Обновить». Данные сохранятся.</p>
+      <a class="btn block" href="${h(u.url)}" target="_blank" rel="noopener">▶️ Открыть Google Play</a>`
+    : u.inApp
     ? `<p class="muted">Это обновление меняет Android-часть. Программа скачает его сама, а Android спросит «Обновить приложение?». Нажмите «Обновить». Данные сохранятся.</p>
       <button class="btn block" data-act="do-apk-update">🔄 Обновить</button><div class="muted" id="apkProgress" style="text-align:center"></div>`
     : `<p class="muted">Это обновление меняет Android-часть, поэтому скачается файл APK. Откройте его и нажмите «Обновить». Данные сохранятся.</p>
@@ -763,6 +766,17 @@ async function autoTripSheet() {
       <button class="btn secondary block" data-act="bt-appsettings">Открыть настройки приложения</button></div>
     <div class="hint">Ещё можно начать запись ярлыком: подержите палец на значке программы и выберите «Поездка» (можно перетащить на рабочий стол).</div>
     <button class="btn secondary block" data-act="close">Готово</button>`);
+}
+// Пояснение перед запросом геолокации «всегда» (так требует Google Play)
+function locDisclosure() {
+  openSheet(`<h3>📍 Доступ к местоположению</h3>
+    <p>«Учёт автомобиля» использует ваше местоположение, <b>даже когда программа закрыта или не используется</b>, чтобы:</p>
+    <ul><li>автоматически записывать поездку, когда телефон подключается к магнитоле по Bluetooth;</li>
+      <li>записывать поездку, начатую ярлыком «Поездка» или кнопкой GPS.</li></ul>
+    <p class="muted">Из точек маршрута считаются километры, город/трасса и скорость. Они хранятся только в телефоне (и в вашей копии на Google Диске, если она включена). Пока идёт запись, в шторке видно уведомление «Идёт поездка». Рекламы нет.</p>
+    <p class="muted">Дальше Android спросит разрешение — выберите «Разрешить в любом режиме» (или «Всегда»).</p>
+    <button class="btn block" data-act="bt-loc-ok">Продолжить</button>
+    <button class="btn secondary block" data-act="bt-setup">Не сейчас</button>`);
 }
 async function btPick() {
   try {
@@ -1511,7 +1525,8 @@ document.addEventListener('click', async ev => {
     case 'bt-pick': return btPick();
     case 'bt-set': await Native.trips.setDevice({ mac: el.dataset.mac, name: el.dataset.name }); toast(`Магнитола: ${el.dataset.name}`); return autoTripSheet();
     case 'bt-off': await Native.trips.setDevice({ mac: '' }); toast('Автозапись выключена'); return autoTripSheet();
-    case 'bt-loc': try { await Native.trips.requestLocation(); } catch (e) { toast('Нужен доступ к геолокации'); } return autoTripSheet();
+    case 'bt-loc': return locDisclosure();
+    case 'bt-loc-ok': try { await Native.trips.requestLocation(); } catch (e) { toast('Нужен доступ к геолокации'); } return autoTripSheet();
     case 'bt-battery': await Native.trips.requestBattery().catch(() => {}); return;
     case 'bt-appsettings': await Native.trips.openAppSettings().catch(() => {}); return;
     case 'nt-stop': await Native.trips.stop().catch(() => {}); toast('Заканчиваю поездку…'); setTimeout(() => { pollNativeTrip(); importNativeTrips(); }, 1200); return;
