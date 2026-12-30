@@ -133,6 +133,7 @@ public class TripService extends Service implements LocationListener {
         }
         running = true;
         last = null;
+        TripWidget.refresh(this);
         LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
         try {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000, 5, this, Looper.getMainLooper());
@@ -188,6 +189,7 @@ public class TripService extends Service implements LocationListener {
         }
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf();
+        TripWidget.refresh(this);
     }
 
     // Закончить файл поездки: .done (сохранить) или удалить (слишком короткая)
@@ -231,6 +233,7 @@ public class TripService extends Service implements LocationListener {
     private void updateNotification(boolean waiting) {
         lastNotif = System.currentTimeMillis();
         try { getSystemService(NotificationManager.class).notify(NOTIF_ID, buildNotification(waiting)); } catch (Exception e) { /* нет разрешения */ }
+        TripWidget.refresh(this);
     }
 
     private void notifyDone(String title, String text) {
@@ -253,6 +256,7 @@ public class TripService extends Service implements LocationListener {
             try { ((LocationManager) getSystemService(LOCATION_SERVICE)).removeUpdates(this); } catch (Exception e) { /* ничего */ }
         }
         running = false;
+        TripWidget.refresh(this);
         super.onDestroy();
     }
 }

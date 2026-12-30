@@ -9,4 +9,5 @@
     <string name="capacitor_background_geolocation_notification_color">#2563EB</string>
     <string name="shortcut_trip">Поездка</string>
     <string name="shortcut_trip_long">Начать запись поездки</string>
+    <string name="widget_trip_desc">Начать и закончить запись поездки одним нажатием</string>
 </resources>
