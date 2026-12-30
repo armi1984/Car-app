@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 27;
+const APP_BUILD = 28;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -738,7 +738,7 @@ async function importNativeTrips() {
     for (const nt of trips || []) {
       let t = { startedAt: nt.startedAt || +nt.id, city: 0, hw: 0, gapSec: 0, last: null };
       for (const p of nt.points || []) t = GpsTrip.addPoint(t, p);
-      const o = tripFromTrack(t, nt.source === 'bt' ? 'Записано автоматически (Bluetooth)' : 'Записано по GPS (ярлык)');
+      const o = tripFromTrack(t, nt.source === 'bt' ? 'Записано автоматически (Bluetooth)' : nt.source === 'widget' ? 'Записано по GPS (виджет)' : 'Записано по GPS (ярлык)');
       if (o) {
         await save('entries', { ...o, carId: S.settings.carId, type: 'trip', amount: 0 });
         added++; km += o.distance;
@@ -783,7 +783,7 @@ async function autoTripSheet() {
       ${row(st.notifications, 'Уведомления', 'bt-appsettings', 'Открыть')}
       <div class="hint">На Xiaomi/POCO ещё включите «Автозапуск»: Настройки → Приложения → Учёт автомобиля → Автозапуск.</div>
       <button class="btn secondary block" data-act="bt-appsettings">Открыть настройки приложения</button></div>
-    <div class="hint">Ещё можно начать запись ярлыком: подержите палец на значке программы и выберите «Поездка» (можно перетащить на рабочий стол).</div>
+    <div class="hint">Ещё можно начать запись без Bluetooth: виджет «Поездка» на рабочем столе (подержите палец на пустом месте экрана → «Виджеты» → «Учёт автомобиля») или ярлык — подержите палец на значке программы и выберите «Поездка».</div>
     <button class="btn secondary block" data-act="close">Готово</button>`);
 }
 // Пояснение перед запросом геолокации «всегда» (так требует Google Play)
