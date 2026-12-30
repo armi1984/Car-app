@@ -34,6 +34,8 @@ const GpsTrip = (() => {
     const kmh = p.speed != null && dt < 30 ? p.speed * 3.6 : v * 3.6;
     const km = d / 1000;
     if (kmh >= hwKmh) t.hw += km; else t.city += km;
+    // Для раскраски карты: сколько из пути до следующей точки маршрута — трасса
+    t.seg = t.seg || { km: 0, hw: 0 }; t.seg.km += km; if (kmh >= hwKmh) t.seg.hw += km;
     if (dt > 60) t.gapSec += dt; // экран гас или пропал сигнал: участок посчитан по прямой
     else if (kmh > (t.maxKmh || 0) && kmh < 250) t.maxKmh = kmh;
     t.last = p;
@@ -41,7 +43,9 @@ const GpsTrip = (() => {
     t.pts = t.pts || [];
     const lp = t.pts[t.pts.length - 1];
     if (!lp || meters({ lat: lp[0], lon: lp[1] }, p) >= 25) {
-      t.pts.push([rnd5(p.lat), rnd5(p.lon)]);
+      // Третье число: 1 — участок до этой точки ехали по трассе, 0 — по городу
+      t.pts.push([rnd5(p.lat), rnd5(p.lon), t.seg.hw * 2 >= t.seg.km ? 1 : 0]);
+      t.seg = { km: 0, hw: 0 };
       if (t.pts.length > 1500) t.pts = t.pts.filter((_, i) => i % 2 === 0 || i === t.pts.length - 1);
     }
     return t;

@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 26;
+const APP_BUILD = 27;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -56,6 +56,12 @@ const U = {
   dl: () => U.mi() ? 'mi' : 'км',
   vl: () => U.gal() ? 'gal' : 'л',
 };
+// Время записи: у поездки — когда закончилась, у остальных — когда создана (в начале id зашито Date.now())
+const entryTime = e => e.endTime || parseInt(String(e.id || '').slice(0, -6), 36) || 0;
+// Новые сверху: по дате; в один день — по пробегу, а если он почти одинаковый (заправка сразу после поездки) — по времени
+const newestFirst = (a, b) => b.date.localeCompare(a.date)
+  || (a.odo != null && b.odo != null && Math.abs(a.odo - b.odo) >= 1 ? b.odo - a.odo : 0)
+  || entryTime(b) - entryTime(a);
 const rnd = (v, d) => Math.round(v * 10 ** d) / 10 ** d;
 const km = n => n == null || isNaN(n) ? '—' : `${fmtNum(U.d(n))} ${U.dl()}`;
 const vol = n => n == null || isNaN(n) ? '—' : `${fmtNum(U.v(n), 1)} ${U.vl()}`;
@@ -559,7 +565,7 @@ function tripInfo(e) {
   const kmh = v => v == null ? '—' : `${fmtNum(U.mi() ? v / MI : v, 1)} ${U.mi() ? 'mph' : 'км/ч'}`;
   const addr = (a, which) => a ? h(a) : `<span class="muted" data-addr="${which}">${e.route && e.route.length ? 'определяю адрес…' : '—'}</span>`;
   return `<div class="card">
-    ${e.route && e.route.length > 1 ? '<div id="tripMap" class="tripmap"></div>' : ''}
+    ${e.route && e.route.length > 1 ? `<div id="tripMap" class="tripmap"></div>${routeHasHw(e.route) ? '<div class="muted map-legend"><span class="ln city"></span> город <span class="ln hw"></span> трасса</div>' : ''}` : ''}
     <div class="two" style="margin-top:8px"><div><div class="muted">Расстояние</div><b>${kmT(e.distance != null ? e.distance : rnd((e.odo || 0) - (e.startOdo || 0), 2))}</b></div>
       <div><div class="muted">В пути</div><b>${e.durationSec ? fmtSec(e.durationSec) : '—'}</b></div></div>
     <div class="two" style="margin-top:6px"><div><div class="muted">Средняя скорость</div><b>${kmh(e.avgKmh)}</b></div>
@@ -582,6 +588,18 @@ function loadMapLib() {
   });
   return mapLibP;
 }
+// Маршрут кусками: подряд идущие точки с одинаковой отметкой (город/трасса) — одна линия своего цвета
+function routeSegments(pts) {
+  const features = [];
+  let cur = null;
+  for (let i = 1; i < pts.length; i++) {
+    const hw = pts[i][2] === 1 ? 1 : 0, a = [pts[i - 1][1], pts[i - 1][0]], b = [pts[i][1], pts[i][0]];
+    if (cur && cur.properties.hw === hw) cur.geometry.coordinates.push(b);
+    else { cur = { type: 'Feature', properties: { hw }, geometry: { type: 'LineString', coordinates: [a, b] } }; features.push(cur); }
+  }
+  return { type: 'FeatureCollection', features };
+}
+const routeHasHw = pts => !!pts && pts.some(p => p.length > 2);
 async function showRoute(id, pts) {
   try { await loadMapLib(); } catch (e) { return; }
   const el = document.getElementById(id);
@@ -602,8 +620,9 @@ async function showRoute(id, pts) {
         try { map.setLayoutProperty(l.id, 'text-field', ['coalesce', ['get', 'name:ru'], ['get', 'name:latin'], ['get', 'name_en'], ['get', 'name']]); } catch (e) { /* слой без названий */ }
       }
     }
-    map.addSource('route', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: coords } } });
-    map.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#2563eb', 'line-width': 5 } });
+    map.addSource('route', { type: 'geojson', data: routeSegments(pts) });
+    map.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': ['case', ['==', ['get', 'hw'], 1], '#f97316', '#2563eb'], 'line-width': 5 } });
     map.addSource('ends', { type: 'geojson', data: { type: 'FeatureCollection', features: [
       { type: 'Feature', properties: { c: '#16a34a' }, geometry: { type: 'Point', coordinates: coords[0] } },
       { type: 'Feature', properties: { c: '#dc2626' }, geometry: { type: 'Point', coordinates: coords[coords.length - 1] } }] } });
@@ -1261,7 +1280,7 @@ function viewHome() {
   const pf = perFillAll(cs);
   const cpk = Calc.costPerKm(es, c);
   const rem = allReminderRows().filter(x => x.st.status === 'over' || x.st.status === 'soon').slice(0, 5);
-  const last = [...es].sort((a, b) => b.date.localeCompare(a.date) || (b.odo || 0) - (a.odo || 0)).slice(0, 5);
+  const last = [...es].sort(newestFirst).slice(0, 5);
   let html = '';
   if (S.update) html += `<button class="card list-item" data-act="show-update" style="width:100%"><span class="ico">🆕</span><span class="grow t">Есть обновление: Build ${S.update.build}<div class="muted">Нажмите, чтобы обновить</div></span></button>`;
   const gt = GpsTrip.load();
@@ -1299,7 +1318,7 @@ function viewLog() {
   const f = S.logFilter, q = S.logSearch.toLowerCase();
   let es = carEntries().filter(e => f === 'all' || e.type === f);
   if (q) es = es.filter(e => [e.note, e.station, e.place, e.works, e.problem, e.category, e.fuelBrand, e.purpose, TYPES[e.type].name].join(' ').toLowerCase().includes(q));
-  es.sort((a, b) => b.date.localeCompare(a.date) || (b.odo || 0) - (a.odo || 0));
+  es.sort(newestFirst);
   const chips = [['all', 'Все'], ...(hasLiquid(car()) ? [['fuel', 'Заправки']] : []), ...(canCharge(car()) ? [['charge', 'Зарядки']] : []), ['expense', 'Расходы'], ['service', 'ТО'], ['repair', 'Ремонты'], ...(carEntries().some(e => e.type === 'trip') ? [['trip', 'Поездки']] : [])]
     .map(([k, n]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="log-filter" data-f="${k}">${n}</button>`).join('');
   let html = `<div class="chips">${chips}</div>
