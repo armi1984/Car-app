@@ -194,6 +194,8 @@ public class CarTripsPlugin extends Plugin {
         o.put("startedAt", TripService.startedAt);
         o.put("distKm", TripService.distKm);
         o.put("source", TripService.source);
+        o.put("paused", TripService.paused);
+        o.put("driveMs", TripService.driveMs());
         call.resolve(o);
     }
 
@@ -201,6 +203,18 @@ public class CarTripsPlugin extends Plugin {
     public void start(PluginCall call) {
         Intent i = new Intent(getContext(), TripService.class).setAction(TripService.ACTION_START).putExtra(TripService.EXTRA_SOURCE, call.getString("source", "manual"));
         ContextCompat.startForegroundService(getContext(), i);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void pause(PluginCall call) {
+        if (TripService.running) getContext().startService(new Intent(getContext(), TripService.class).setAction(TripService.ACTION_PAUSE));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void resume(PluginCall call) {
+        if (TripService.running) getContext().startService(new Intent(getContext(), TripService.class).setAction(TripService.ACTION_RESUME));
         call.resolve();
     }
 
@@ -229,7 +243,7 @@ public class CarTripsPlugin extends Plugin {
                             if (line.isEmpty()) continue;
                             JSONObject o;
                             try { o = new JSONObject(line); } catch (Exception e) { continue; }
-                            if (o.optBoolean("meta")) { t.put("source", o.optString("source", "bt")); t.put("startedAt", o.optLong("startedAt")); }
+                            if (o.optBoolean("meta")) { t.put("source", o.optString("source", "bt")); t.put("startedAt", o.optLong("startedAt")); if (o.has("pausedMs")) t.put("pausedMs", o.optLong("pausedMs")); }
                             else pts.put(o);
                         }
                     }

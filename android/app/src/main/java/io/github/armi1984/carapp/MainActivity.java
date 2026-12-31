@@ -5,7 +5,9 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
@@ -25,6 +27,17 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CarTripsPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        // Кнопка «Назад» телефона: сначала закрывает окна внутри программы (история страницы), потом сворачивает
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView w = getBridge() != null ? getBridge().getWebView() : null;
+                if (w != null && w.canGoBack()) { w.goBack(); return; }
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+                setEnabled(true);
+            }
+        });
         // Android 13+: без разрешения на уведомления не видно «Идёт запись поездки»
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -44,7 +57,7 @@ public class MainActivity extends BridgeActivity {
         intent.setAction(Intent.ACTION_MAIN); // чтобы при повороте экрана не начать вторую поездку
         if (TripService.running) return;
         String src = intent.getStringExtra(TripService.EXTRA_SOURCE);
-        Intent s = new Intent(this, TripService.class).setAction(TripService.ACTION_START).putExtra(TripService.EXTRA_SOURCE, src != null ? src : "manual");
+        Intent s = new Intent(this, TripService.class).setAction(TripService.ACTION_START).putExtra(TripService.EXTRA_SOURCE, src != null ? src : "shortcut");
         try { ContextCompat.startForegroundService(this, s); } catch (Exception e) { /* не вышло — кнопка GPS в программе */ }
     }
 }

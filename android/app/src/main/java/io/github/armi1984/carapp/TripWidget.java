@@ -36,15 +36,26 @@ public class TripWidget extends AppWidgetProvider {
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.trip_widget);
         boolean on = TripService.running;
         if (on) {
-            v.setTextViewText(R.id.w_title, "bt".equals(TripService.source) ? "Идёт поездка (Bluetooth)" : "Идёт поездка");
+            boolean bt = "bt".equals(TripService.source), paused = TripService.paused;
+            v.setTextViewText(R.id.w_title, paused ? "Пауза" : bt ? "Идёт поездка (Bluetooth)" : "Идёт поездка");
             v.setTextViewText(R.id.w_km, String.format(Locale.forLanguageTag("ru"), "%.1f км · ", TripService.distKm));
             v.setViewVisibility(R.id.w_km, View.VISIBLE);
             v.setViewVisibility(R.id.w_time, View.VISIBLE);
             v.setViewVisibility(R.id.w_hint, View.GONE);
-            v.setChronometer(R.id.w_time, SystemClock.elapsedRealtime() - (System.currentTimeMillis() - TripService.startedAt), null, true);
-            v.setTextViewText(R.id.w_btn, "⏹  Закончить");
+            // Время в пути без пауз; на паузе часы стоят
+            v.setChronometer(R.id.w_time, SystemClock.elapsedRealtime() - TripService.driveMs(), null, !paused);
+            v.setTextViewText(R.id.w_btn, bt ? "⏹  Закончить" : "⏹ Закончить");
             v.setInt(R.id.w_btn, "setBackgroundResource", R.drawable.widget_btn_stop);
-            v.setImageViewResource(R.id.w_dot, R.drawable.widget_dot_on);
+            v.setImageViewResource(R.id.w_dot, paused ? R.drawable.widget_dot_pause : R.drawable.widget_dot_on);
+            // Ручная поездка: кнопка «Пауза» / «Продолжить», значок прячем, чтобы всё влезло
+            v.setViewVisibility(R.id.w_btn2, bt ? View.GONE : View.VISIBLE);
+            v.setViewVisibility(R.id.w_dot, bt ? View.VISIBLE : View.GONE);
+            if (!bt) {
+                v.setTextViewText(R.id.w_btn2, paused ? "▶ Продолжить" : "⏸ Пауза");
+                v.setInt(R.id.w_btn2, "setBackgroundResource", paused ? R.drawable.widget_btn_start : R.drawable.widget_btn_pause);
+                Intent pr = new Intent(c, TripService.class).setAction(paused ? TripService.ACTION_RESUME : TripService.ACTION_PAUSE);
+                v.setOnClickPendingIntent(R.id.w_btn2, PendingIntent.getService(c, 23, pr, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+            }
             Intent stop = new Intent(c, TripService.class).setAction(TripService.ACTION_STOP);
             v.setOnClickPendingIntent(R.id.w_btn, PendingIntent.getService(c, 21, stop, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
             Intent open = new Intent(c, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -58,6 +69,8 @@ public class TripWidget extends AppWidgetProvider {
             v.setTextViewText(R.id.w_btn, "▶  Начать");
             v.setInt(R.id.w_btn, "setBackgroundResource", R.drawable.widget_btn_start);
             v.setImageViewResource(R.id.w_dot, R.drawable.widget_dot_off);
+            v.setViewVisibility(R.id.w_dot, View.VISIBLE);
+            v.setViewVisibility(R.id.w_btn2, View.GONE);
             Intent start = new Intent(c, TripService.class).setAction(TripService.ACTION_START).putExtra(TripService.EXTRA_SOURCE, "widget");
             PendingIntent ps = PendingIntent.getForegroundService(c, 20, start, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             v.setOnClickPendingIntent(R.id.w_btn, ps);

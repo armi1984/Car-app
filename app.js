@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 28;
+const APP_BUILD = 29;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -177,9 +177,29 @@ function openSheet(html, onReady) {
   $('#sheetBody').innerHTML = html;
   $('#sheet').classList.remove('hidden');
   $('#sheetBody').scrollTop = 0;
+  Back.arm();
   if (onReady) onReady($('#sheetBody'));
 }
-function closeSheet() { $('#sheet').classList.add('hidden'); $('#sheetBody').innerHTML = ''; }
+function hideSheet() { $('#sheet').classList.add('hidden'); $('#sheetBody').innerHTML = ''; }
+function closeSheet() { hideSheet(); Back.disarm(); }
+
+// Кнопка «Назад» телефона: закрывает открытое окно, потом возвращает на главную, и только потом сворачивает программу.
+// Пока что-то открыто, в истории лежит одна лишняя запись; «Назад» снимает её, а мы закрываем окно.
+const Back = (() => {
+  let skip = 0;
+  const sheetOpen = () => !$('#sheet').classList.contains('hidden');
+  const open = () => sheetOpen() || (typeof S !== 'undefined' && S.tab !== 'home');
+  const armed = () => !!(history.state && history.state.carBack);
+  const arm = () => { if (open() && !armed()) history.pushState({ carBack: 1 }, ''); };
+  const disarm = () => { if (!open() && armed()) { skip++; history.back(); } };
+  addEventListener('popstate', () => {
+    if (skip) { skip--; arm(); return; }
+    if (sheetOpen()) hideSheet();
+    else if (S.tab !== 'home') { S.tab = 'home'; render(); window.scrollTo(0, 0); }
+    arm();
+  });
+  return { arm, disarm };
+})();
 
 // Поле формы
 function field(name, label, value, opts = {}) {
@@ -712,7 +732,7 @@ function tripFromTrack(t, note) {
   if (dist < 0.1) return null;
   const start = odoNow() || 0;
   const t0 = (t.first && t.first.t) || t.startedAt, t1 = (t.last && t.last.t) || Date.now();
-  const sec = Math.max(1, Math.round((t1 - t0) / 1000));
+  const sec = Math.max(1, Math.round((t1 - t0 - (t.pausedMs || 0)) / 1000));
   return { gps: true, id: uid(), date: Calc.toISO(new Date(t0)), startOdo: start, odo: rnd(start + dist, 2), cityKm: rnd(t.city, 2), hwKm: rnd(t.hw, 2),
     cityPct: Math.round(t.city / dist * 100), note, startTime: t0, endTime: t1, durationSec: sec, distance: dist, tag: 'personal',
     avgKmh: rnd(dist / (sec / 3600), 1), maxKmh: t.maxKmh ? rnd(t.maxKmh, 1) : null, route: t.pts || [] };
@@ -729,6 +749,7 @@ function gpsFinish() {
 
 // ---------- Поездки, записанные без открытой программы (Bluetooth магнитолы или ярлык «Поездка») ----------
 let importing = false;
+const NT_NOTE = { bt: 'Записано автоматически (Bluetooth)', widget: 'Записано по GPS (виджет)', shortcut: 'Записано по GPS (ярлык)' };
 async function importNativeTrips() {
   if (importing || !car() || !(await Native.hasTrips())) return;
   importing = true;
@@ -736,9 +757,16 @@ async function importNativeTrips() {
     const { trips } = await Native.trips.pending();
     let added = 0, km = 0;
     for (const nt of trips || []) {
-      let t = { startedAt: nt.startedAt || +nt.id, city: 0, hw: 0, gapSec: 0, last: null };
-      for (const p of nt.points || []) t = GpsTrip.addPoint(t, p);
-      const o = tripFromTrack(t, nt.source === 'bt' ? 'Записано автоматически (Bluetooth)' : nt.source === 'widget' ? 'Записано по GPS (виджет)' : 'Записано по GPS (ярлык)');
+      let t = { startedAt: nt.startedAt || +nt.id, city: 0, hw: 0, gapSec: 0, last: null, pausedMs: nt.pausedMs || 0 };
+      let afterPause = false;
+      for (const p of nt.points || []) {
+        if (p.lat == null) { if (p.pause) afterPause = true; continue; } // отметки паузы
+        // Первая точка после паузы: путь, который проехали на паузе, не считаем
+        if (afterPause && t.last) { t.last = p; afterPause = false; continue; }
+        afterPause = false;
+        t = GpsTrip.addPoint(t, p);
+      }
+      const o = tripFromTrack(t, NT_NOTE[nt.source] || 'Записано по GPS');
       if (o) {
         await save('entries', { ...o, carId: S.settings.carId, type: 'trip', amount: 0 });
         added++; km += o.distance;
@@ -748,16 +776,43 @@ async function importNativeTrips() {
     if (added) { toast(added === 1 ? `Добавлена поездка ${kmT(km)}` : `Добавлено поездок: ${added}, всего ${kmT(km)}`); render(); }
   } catch (e) { /* старый APK или нет файлов */ } finally { importing = false; }
 }
+// Время в пути без пауз (старый APK не знает про паузы — тогда от начала)
+const ntDrive = st => st.driveMs != null ? st.driveMs + (st.paused ? 0 : Date.now() - (st.polledAt || Date.now())) : Date.now() - st.startedAt;
+const ntLine = st => `${kmT(rnd(st.distKm, 2))} · ${fmtDur(ntDrive(st))}${st.paused ? ' · на паузе' : ''}`;
+const ntCanPause = st => st && st.paused != null && st.source !== 'bt';
+function ntBody() {
+  const st = S.nativeTrip;
+  if (!st || !st.active) return '<div class="hint">Запись идёт и при выключенном экране. Поставить на паузу или закончить можно здесь, в уведомлении или на виджете «Поездка» на рабочем столе.</div>';
+  return `<div class="kpi" style="padding:0"><div class="l">Пройдено</div><div class="v">${kmT(rnd(st.distKm, 2))}</div></div>
+    <div class="muted" style="margin:6px 0">В пути ${fmtDur(ntDrive(st))}${st.paused ? ' · ⏸ на паузе' : ' · 🟢 запись идёт'}</div>`;
+}
+// Поездка по GPS в Android-версии: пишет служба записи (как виджет), с паузой
+function ntSheet() {
+  const st = S.nativeTrip, on = st && st.active;
+  openSheet(`<h3 id="ntHead">📍 Поездка по GPS${on && st.source === 'bt' ? ' (Bluetooth)' : ''}</h3><div id="ntBody">${ntBody()}</div>
+    ${!on ? '<button class="btn block" data-act="nt-start">▶️ Начать</button>'
+      : `${ntCanPause(st) ? (st.paused ? '<button class="btn block" data-act="nt-resume">▶️ Продолжить</button>' : '<button class="btn secondary block" data-act="nt-pause">⏸ Пауза</button>') : ''}
+      <button class="btn ${st.paused ? 'secondary' : ''} block" data-act="nt-stop">🏁 Закончить поездку</button>`}
+    <button class="btn secondary block" data-act="close">Свернуть</button>`);
+}
+async function ntCmd(m, msg) {
+  try { await Native.trips[m](m === 'start' ? { source: 'manual' } : {}); } catch (e) { return toast('Не получилось: ' + (e.message || e)); }
+  if (msg) toast(msg);
+  setTimeout(pollNativeTrip, 700);
+}
 async function pollNativeTrip() {
   if (!(await Native.hasTrips())) return;
   try {
     const st = await Native.trips.status();
-    const was = S.nativeTrip && S.nativeTrip.active;
+    const prev = S.nativeTrip || {};
+    st.polledAt = Date.now();
     S.nativeTrip = st;
-    if (was && !st.active) setTimeout(importNativeTrips, 800);
+    if (prev.active && !st.active) setTimeout(importNativeTrips, 800);
+    const changed = !!prev.active !== !!st.active || !!prev.paused !== !!st.paused;
+    if ($('#ntHead')) { if (changed) ntSheet(); else $('#ntBody').innerHTML = ntBody(); }
     const el = document.getElementById('ntHome');
-    if (el && st.active) el.textContent = `${kmT(rnd(st.distKm, 2))} · ${fmtDur(Date.now() - st.startedAt)}`;
-    else if (!!el !== !!st.active && S.tab === 'home' && $('#sheet').classList.contains('hidden')) render();
+    if (el && st.active && !changed) el.textContent = ntLine(st);
+    else if ((changed || !!el !== !!st.active) && S.tab === 'home' && $('#sheet').classList.contains('hidden')) render();
   } catch (e) { /* ничего */ }
 }
 document.addEventListener('visibilitychange', () => {
@@ -1284,7 +1339,8 @@ function viewHome() {
   let html = '';
   if (S.update) html += `<button class="card list-item" data-act="show-update" style="width:100%"><span class="ico">🆕</span><span class="grow t">Есть обновление: Build ${S.update.build}<div class="muted">Нажмите, чтобы обновить</div></span></button>`;
   const gt = GpsTrip.load();
-  if (S.nativeTrip && S.nativeTrip.active) html += `<div class="card list-item" style="width:100%"><span class="ico">🚗</span><span class="grow t">🟢 Идёт поездка${S.nativeTrip.source === 'bt' ? ' (Bluetooth)' : ''}<div class="muted" id="ntHome">${kmT(rnd(S.nativeTrip.distKm, 2))} · ${fmtDur(Date.now() - S.nativeTrip.startedAt)}</div></span><button class="btn small" data-act="nt-stop">Закончить</button></div>`;
+  const nt = S.nativeTrip;
+  if (nt && nt.active) html += `<div class="card list-item" style="width:100%"><span class="ico" data-act="nt-open">🚗</span><span class="grow t" data-act="nt-open">${nt.paused ? '⏸ Поездка на паузе' : '🟢 Идёт поездка'}${nt.source === 'bt' ? ' (Bluetooth)' : ''}<div class="muted" id="ntHome">${ntLine(nt)}</div></span>${ntCanPause(nt) ? `<button class="btn small secondary" data-act="${nt.paused ? 'nt-resume' : 'nt-pause'}">${nt.paused ? 'Продолжить' : 'Пауза'}</button> ` : ''}<button class="btn small" data-act="nt-stop">Закончить</button></div>`;
   if (gt) html += `<button class="card list-item" data-act="gps-open" style="width:100%"><span class="ico">📍</span><span class="grow t">${GpsTrip.running() ? '🟢 Идёт поездка по GPS' : '⏸ Поездка по GPS не закончена'}<div class="muted" id="gpsHome">${km(gt.city + gt.hw)} · ${fmtDur(Date.now() - gt.startedAt)}</div></span></button>`;
   const lb = S.settings.lastBackup;
   const daysSince = lb ? Math.round((new Date(today()) - new Date(lb)) / 86400000) : null;
@@ -1524,7 +1580,7 @@ function render() {
 // ---------- Обработка нажатий ----------
 document.addEventListener('click', async ev => {
   const tabBtn = ev.target.closest('.tabs button');
-  if (tabBtn) { S.tab = tabBtn.dataset.tab; render(); window.scrollTo(0, 0); return; }
+  if (tabBtn) { S.tab = tabBtn.dataset.tab; render(); window.scrollTo(0, 0); Back.arm(); Back.disarm(); return; }
   if (ev.target.classList.contains('sheet-backdrop')) return closeSheet();
   const el = ev.target.closest('[data-act]');
   if (!el) return;
@@ -1538,7 +1594,7 @@ document.addEventListener('click', async ev => {
     case 'new-entry': return entryForm(el.dataset.type);
     case 'edit-entry': { const e = S.entries.find(x => x.id === id); return e && entryForm(e.type, e); }
     case 'odo': return car() && odoForm();
-    case 'gps-open': return gpsSheet();
+    case 'gps-open': return !GpsTrip.load() && await Native.hasPause() ? ntSheet() : gpsSheet();
     case 'auto-trip': return autoTripSheet();
     case 'bt-setup': return autoTripSheet();
     case 'bt-pick': return btPick();
@@ -1548,7 +1604,11 @@ document.addEventListener('click', async ev => {
     case 'bt-loc-ok': try { await Native.trips.requestLocation(); } catch (e) { toast('Нужен доступ к геолокации'); } return autoTripSheet();
     case 'bt-battery': await Native.trips.requestBattery().catch(() => {}); return;
     case 'bt-appsettings': await Native.trips.openAppSettings().catch(() => {}); return;
-    case 'nt-stop': await Native.trips.stop().catch(() => {}); toast('Заканчиваю поездку…'); setTimeout(() => { pollNativeTrip(); importNativeTrips(); }, 1200); return;
+    case 'nt-stop': await Native.trips.stop().catch(() => {}); toast('Заканчиваю поездку…'); if ($('#ntHead')) closeSheet(); setTimeout(() => { pollNativeTrip(); importNativeTrips(); }, 1200); return;
+    case 'nt-open': return ntSheet();
+    case 'nt-start': return ntCmd('start', 'Запись поездки началась');
+    case 'nt-pause': return ntCmd('pause', 'Поездка на паузе');
+    case 'nt-resume': return ntCmd('resume', 'Поездка продолжается');
     case 'auto-backup': return toggleAutoBackup(el.checked);
     case 'gps-start': GpsTrip.start(gpsUpdate); return gpsSheet();
     case 'gps-pause': GpsTrip.stop(); return gpsSheet();
