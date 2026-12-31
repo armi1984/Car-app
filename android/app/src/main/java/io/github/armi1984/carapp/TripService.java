@@ -37,6 +37,8 @@ public class TripService extends Service implements LocationListener {
     static final String ACTION_STOP = "io.github.armi1984.carapp.TRIP_STOP";
     static final String ACTION_BT_LOST = "io.github.armi1984.carapp.TRIP_BT_LOST";
     static final String ACTION_BT_BACK = "io.github.armi1984.carapp.TRIP_BT_BACK";
+    static final String ACTION_PAUSE = "io.github.armi1984.carapp.TRIP_PAUSE";
+    static final String ACTION_RESUME = "io.github.armi1984.carapp.TRIP_RESUME";
     static final String EXTRA_SOURCE = "source";
     static final String CHANNEL = "carapp_trip";
     static final String CHANNEL_DONE = "carapp_trip_done";
@@ -47,6 +49,16 @@ public class TripService extends Service implements LocationListener {
     static volatile long startedAt = 0;
     static volatile double distKm = 0;
     static volatile String source = "";
+    // Пауза: GPS выключен, километры и время не идут
+    static volatile boolean paused = false;
+    static volatile long pausedMs = 0;   // сумма прошлых пауз
+    static volatile long pauseStart = 0; // начало текущей паузы
+
+    // Время в пути без пауз
+    static long driveMs() {
+        long now = paused ? pauseStart : System.currentTimeMillis();
+        return Math.max(0, now - startedAt - pausedMs);
+    }
 
     private Location last;
     private File file;
@@ -77,6 +89,12 @@ public class TripService extends Service implements LocationListener {
             case ACTION_STOP:
                 finish();
                 break;
+            case ACTION_PAUSE:
+                if (running) pause(); else stopIfIdle();
+                break;
+            case ACTION_RESUME:
+                if (running) resume(); else stopIfIdle();
+                break;
             case ACTION_BT_LOST:
                 if (running) {
                     handler.removeCallbacks(stopLater);
@@ -105,9 +123,15 @@ public class TripService extends Service implements LocationListener {
             startedAt = p.getLong("curStarted", System.currentTimeMillis());
             distKm = Double.longBitsToDouble(p.getLong("curDist", 0));
             source = p.getString("curSource", "bt");
+            paused = p.getBoolean("curPaused", false);
+            pausedMs = p.getLong("curPausedMs", 0);
+            pauseStart = p.getLong("curPauseStart", 0);
         } else {
             startedAt = System.currentTimeMillis();
             distKm = 0;
+            paused = false;
+            pausedMs = 0;
+            pauseStart = 0;
             source = src != null ? src : "bt";
             file = new File(tripsDir(this), startedAt + ".jsonl");
             append(String.format(Locale.US, "{\"meta\":true,\"source\":\"%s\",\"startedAt\":%d}", source, startedAt));
@@ -134,6 +158,10 @@ public class TripService extends Service implements LocationListener {
         running = true;
         last = null;
         TripWidget.refresh(this);
+        if (!paused) startGps();
+    }
+
+    private void startGps() {
         LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
         try {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000, 5, this, Looper.getMainLooper());
@@ -142,9 +170,47 @@ public class TripService extends Service implements LocationListener {
         }
     }
 
+    private void stopGps() {
+        try { ((LocationManager) getSystemService(LOCATION_SERVICE)).removeUpdates(this); } catch (Exception e) { /* ничего */ }
+    }
+
+    private void stopIfIdle() {
+        // Кнопку нажали, когда записи уже нет (служба только что запустилась ради неё)
+        TripWidget.refresh(this);
+        stopSelf();
+    }
+
+    private void pause() {
+        if (paused) return;
+        stopGps();
+        paused = true;
+        pauseStart = System.currentTimeMillis();
+        last = null;
+        append(String.format(Locale.US, "{\"pause\":true,\"t\":%d}", pauseStart));
+        savePause();
+        updateNotification(false);
+    }
+
+    private void resume() {
+        if (!paused) return;
+        long now = System.currentTimeMillis();
+        pausedMs += Math.max(0, now - pauseStart);
+        paused = false;
+        pauseStart = 0;
+        last = null; // где стояли на паузе — не считаем путь по прямой до новой точки
+        append(String.format(Locale.US, "{\"resume\":true,\"t\":%d}", now));
+        savePause();
+        startGps();
+        updateNotification(false);
+    }
+
+    private void savePause() {
+        prefs(this).edit().putBoolean("curPaused", paused).putLong("curPausedMs", pausedMs).putLong("curPauseStart", pauseStart).apply();
+    }
+
     @Override
     public void onLocationChanged(Location loc) {
-        if (!running) return;
+        if (!running || paused) return;
         float acc = loc.hasAccuracy() ? loc.getAccuracy() : 10;
         if (acc > 50) return;
         long t = loc.getTime() > 0 ? loc.getTime() : System.currentTimeMillis();
@@ -176,12 +242,12 @@ public class TripService extends Service implements LocationListener {
 
     private void finish() {
         handler.removeCallbacks(stopLater);
-        if (running) {
-            try { ((LocationManager) getSystemService(LOCATION_SERVICE)).removeUpdates(this); } catch (Exception e) { /* ничего */ }
-        }
+        if (running) stopGps();
         boolean had = running;
         running = false;
         if (had) {
+            if (paused) { pausedMs += Math.max(0, System.currentTimeMillis() - pauseStart); paused = false; pauseStart = 0; }
+            if (pausedMs > 0) append(String.format(Locale.US, "{\"meta\":true,\"source\":\"%s\",\"startedAt\":%d,\"pausedMs\":%d}", source, startedAt, pausedMs));
             if (distKm >= 0.1) {
                 clearCurrent(false);
                 notifyDone(String.format(Locale.forLanguageTag("ru"), "Поездка записана: %.1f км", distKm), "Откройте программу, чтобы она сохранилась в журнале.");
@@ -199,7 +265,9 @@ public class TripService extends Service implements LocationListener {
             else file.renameTo(new File(file.getParentFile(), startedAt + ".done"));
         }
         file = null;
-        prefs(this).edit().remove("curTrip").remove("curStarted").remove("curDist").remove("curSource").apply();
+        prefs(this).edit().remove("curTrip").remove("curStarted").remove("curDist").remove("curSource")
+            .remove("curPaused").remove("curPausedMs").remove("curPauseStart").apply();
+        paused = false;
     }
 
     private void createChannels() {
@@ -216,9 +284,14 @@ public class TripService extends Service implements LocationListener {
     private Notification buildNotification(boolean waiting) {
         Intent stop = new Intent(this, TripService.class).setAction(ACTION_STOP);
         PendingIntent ps = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        String title = "bt".equals(source) ? "Идёт поездка (Bluetooth)" : "Идёт поездка";
+        String title = paused ? "Поездка на паузе" : "bt".equals(source) ? "Идёт поездка (Bluetooth)" : "Идёт поездка";
         String text = String.format(Locale.forLanguageTag("ru"), "%.1f км", distKm) + (waiting ? " · магнитола отключилась, закончу через 2 мин" : "");
-        return new NotificationCompat.Builder(this, CHANNEL)
+        NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL);
+        if (!"bt".equals(source)) {
+            Intent pr = new Intent(this, TripService.class).setAction(paused ? ACTION_RESUME : ACTION_PAUSE);
+            b.addAction(0, paused ? "Продолжить" : "Пауза", PendingIntent.getService(this, 2, pr, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        }
+        return b
             .setSmallIcon(R.drawable.ic_tracking)
             .setColor(0xFF2563EB)
             .setContentTitle(title)
@@ -252,9 +325,7 @@ public class TripService extends Service implements LocationListener {
     @Override
     public void onDestroy() {
         handler.removeCallbacks(stopLater);
-        if (running) {
-            try { ((LocationManager) getSystemService(LOCATION_SERVICE)).removeUpdates(this); } catch (Exception e) { /* ничего */ }
-        }
+        if (running) stopGps();
         running = false;
         TripWidget.refresh(this);
         super.onDestroy();

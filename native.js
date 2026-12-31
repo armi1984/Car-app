@@ -73,6 +73,8 @@ const Native = (() => {
   }
   // С Build 23: поездки по Bluetooth, ярлык «Поездка» и ежедневная копия в Google Диск (модуль CarTrips)
   const hasTrips = async () => is && (await getNativeBuild()) >= 23;
+  // С Build 29: пауза поездки (служба записи, уведомление, виджет)
+  const hasPause = async () => is && (await getNativeBuild()) >= 29;
   const trips = new Proxy({}, { get: (_, m) => async o => {
     if (!(await hasTrips())) throw Object.assign(new Error('нужен новый APK'), { code: 'OLD_APK' });
     return Car[m](o || {});
@@ -97,5 +99,5 @@ const Native = (() => {
   }
   const driveSignOut = (token, email) => Auth.signOut({ token, email }).catch(() => {});
 
-  return { is, startup, applyWeb, installApk, hasTrips, trips, driveToken, driveSignOut, watch, unwatch, openSettings, shareFile, checkUpdate };
+  return { is, startup, applyWeb, installApk, hasTrips, hasPause, trips, driveToken, driveSignOut, watch, unwatch, openSettings, shareFile, checkUpdate };
 })();
