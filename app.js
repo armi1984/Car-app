@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 30;
+const APP_BUILD = 31;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -207,6 +207,12 @@ const Back = (() => {
   });
   return { arm, disarm };
 })();
+// В Android-версии кнопку «Назад» сначала спрашивают здесь: true — закрыли окно или вернулись на главную, false — можно сворачивать
+window.carBack = () => {
+  if (!$('#sheet').classList.contains('hidden')) { closeSheet(); return true; }
+  if (typeof S !== 'undefined' && S.tab !== 'home') { S.tab = 'home'; render(); window.scrollTo(0, 0); Back.disarm(); return true; }
+  return false;
+};
 
 // Поле формы
 function field(name, label, value, opts = {}) {
