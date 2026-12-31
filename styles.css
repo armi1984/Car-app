@@ -102,3 +102,7 @@ label.f input[type=range] { padding: 0; border: 0; background: none; accent-colo
 .map-legend { font-size: 13px; margin-top: 6px; display: flex; align-items: center; gap: 6px; }
 .map-legend .ln { display: inline-block; width: 22px; height: 5px; border-radius: 3px; background: #2563eb; }
 .map-legend .ln.hw { background: #f97316; margin-left: 10px; }
+/* Выбор значка для типа поездки */
+.icon-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin: 6px 0 10px; }
+.icon-grid label span { display: flex; align-items: center; justify-content: center; height: 38px; font-size: 22px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.icon-grid label:has(input:checked) span { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--card)); box-shadow: 0 0 0 2px var(--accent); }
