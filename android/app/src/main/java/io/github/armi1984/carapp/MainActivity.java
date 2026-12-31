@@ -31,8 +31,14 @@ public class MainActivity extends BridgeActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                // Спрашиваем программу: открыто ли окно (тогда она его закроет). Историю WebView не используем:
+                // Android может пропускать её записи, и тогда программа сворачивалась.
                 WebView w = getBridge() != null ? getBridge().getWebView() : null;
-                if (w != null && w.canGoBack()) { w.goBack(); return; }
+                if (w == null) { systemBack(); return; }
+                w.evaluateJavascript("(function(){try{return !!(window.carBack&&window.carBack());}catch(e){return false;}})()",
+                    v -> { if (!"true".equals(v)) systemBack(); });
+            }
+            private void systemBack() {
                 setEnabled(false);
                 getOnBackPressedDispatcher().onBackPressed();
                 setEnabled(true);
