@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 29;
+const APP_BUILD = 30;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -33,7 +33,7 @@ const CURRENCIES = ['₪', '₽', '$', '€', '₴', '₸', 'BYN'];
 // ---------- Состояние ----------
 const S = {
   cars: [], entries: [], reminders: [], docs: [], tires: [],
-  settings: { currency: '₪', theme: 'auto', customCats: [], lastBackup: null, carId: null, distUnit: 'km', volUnit: 'l', tiresEnabled: false, hwKmh: 70, notifications: false, driveEnabled: false, driveAccount: null, lastDrive: null, lastChange: null },
+  settings: { currency: '₪', theme: 'auto', customCats: [], tripTypes: [], lastBackup: null, carId: null, distUnit: 'km', volUnit: 'l', tiresEnabled: false, hwKmh: 70, notifications: false, driveEnabled: false, driveAccount: null, lastDrive: null, lastChange: null },
   tab: 'home', logFilter: 'all', logSearch: '', statsPeriod: 'year',
 };
 
@@ -98,6 +98,13 @@ const carReminders = () => S.reminders.filter(r => r.carId === S.settings.carId)
 const carDocs = () => S.docs.filter(d => d.carId === S.settings.carId || !d.carId);
 const odoNow = () => Calc.currentOdo(car(), carEntries());
 const expenseCats = () => [...EXPENSE_CATS.slice(0, -1), ...S.settings.customCats, 'Прочее'];
+// Типы поездок: две встроенные + свои (Настройки → Типы поездок или «＋» в поездке)
+const TRIP_ICONS = ['🏠', '💼', '🛒', '🏥', '🎓', '👶', '👨‍👩‍👧', '🏖️', '🏕️', '✈️', '🚚', '📦', '🔧', '⛽', '🏋️', '⚽', '🎣', '🎉', '🍽️', '☕', '🐕', '🏦', '🏛️', '⛪', '🕍', '🕌', '💇', '🎭', '🚕', '❤️', '⭐', '📍'];
+const TRIP_BASE = [{ id: 'personal', name: 'Личная', icon: '🏠' }, { id: 'work', name: 'По работе', icon: '💼' }];
+const tripTypes = () => [...TRIP_BASE, ...(S.settings.tripTypes || [])];
+const tripType = tag => tripTypes().find(t => t.id === tag) || TRIP_BASE[0];
+const tripChip = (t, on) => `<label class="chip"><input type="radio" name="tag" value="${h(t.id)}" ${on ? 'checked' : ''} hidden>${h(t.icon)} ${h(t.name)}</label>`;
+const iconGrid = (cur, name = 'icon') => `<div class="icon-grid">${TRIP_ICONS.map(i => `<label><input type="radio" name="${name}" value="${i}" ${i === cur ? 'checked' : ''} hidden><span>${i}</span></label>`).join('')}</div>`;
 const entryCat = e => e.type === 'expense' ? (e.category || 'Прочее') : e.type === 'fuel' ? 'Топливо' : e.type === 'charge' ? 'Электричество' : TYPES[e.type].name;
 const isElectric = c => !!c && c.fuelType === 'Электро';
 const canCharge = c => !!c && (c.fuelType === 'Электро' || !!c.canCharge);
@@ -377,8 +384,11 @@ function entryForm(type, e, pre) {
         <div class="row muted" style="font-size:12px;margin:-2px 2px 8px"><span class="grow">🛣️ вся по трассе</span><span>вся по городу 🏙️</span></div>
         <div class="two">${field('cityKm', `Город, ${U.dl()}`, dispD2(e.cityKm), { type: 'number' })}${field('hwKm', `Трасса, ${U.dl()}`, dispD2(e.hwKm), { type: 'number' })}</div>
       </div>
-      <div class="f"><span>Поездка</span><div class="chips">${[['personal', '🏠 Личная'], ['work', '💼 По работе']].map(([v, n]) =>
-        `<label class="chip"><input type="radio" name="tag" value="${v}" ${(e.tag || 'personal') === v ? 'checked' : ''} hidden>${n}</label>`).join('')}</div></div>
+      <div class="f"><span>Тип поездки</span><div class="chips" id="tagChips">${tripTypes().map(t => tripChip(t, tripType(e.tag).id === t.id)).join('')}<button type="button" class="chip" data-act="tt-inline">＋ Свой тип</button></div></div>
+      <div id="ttInline" class="card hidden"><b>Новый тип поездки</b>
+        <label class="f"><span>Название</span><input type="text" id="ttName" placeholder="Например: Магазин, Дача, Врач" maxlength="30"></label>
+        <span class="muted">Значок</span>${iconGrid(TRIP_ICONS[2], 'ttIcon')}
+        <button type="button" class="btn small" data-act="tt-inline-add">Добавить</button></div>
       ${field('purpose', 'Куда / зачем', e.purpose, { placeholder: 'Например: к клиенту, на дачу' })}`;
   } else if (type === 'charge') {
     inner += `<div class="two">${field('kwh', 'кВт·ч', e.kwh, { type: 'number' })}${field('price', 'Цена за кВт·ч', e.price, { type: 'number' })}</div>
@@ -425,7 +435,7 @@ function entryForm(type, e, pre) {
         const dist = o.odo - start;
         let city = keepD(e.cityKm, num(d.cityKm));
         city = city == null ? dist * (num(d.cityPct) || 0) / 100 : Math.max(0, Math.min(dist, city));
-        Object.assign(o, { startOdo: start, distance: rnd(dist, 2), cityKm: rnd(city, 2), hwKm: rnd(dist - city, 2), cityPct: num(d.cityPct), purpose: d.purpose, tag: d.tag === 'work' ? 'work' : 'personal', amount: 0 });
+        Object.assign(o, { startOdo: start, distance: rnd(dist, 2), cityKm: rnd(city, 2), hwKm: rnd(dist - city, 2), cityPct: num(d.cityPct), purpose: d.purpose, tag: tripType(d.tag).id, amount: 0 });
       } else if (type === 'charge') {
         const [q, p, a] = triple(num(d.kwh), num(d.price), num(d.amount));
         if (a == null) { toast('Заполните хотя бы кВт·ч и цену или сумму'); return false; }
@@ -528,7 +538,7 @@ function entryLine(e, pf) {
   if (e.type === 'charge') { title = `Зарядка${e.kwh ? ` ${fmtNum(e.kwh, 1)} кВт·ч` : ''}`; if (pf && pf.has(e.id)) sub.push(pf.get(e.id)); if (e.station) sub.push(e.station); }
   if (e.type === 'expense') title = e.category || 'Расход';
   if (e.type === 'trip') {
-    title = `Поездка ${kmT(e.distance)}${e.tag === 'work' ? ' 💼' : ''}`;
+    title = `Поездка ${kmT(e.distance)}${e.tag && e.tag !== 'personal' ? ' ' + tripType(e.tag).icon : ''}`;
     if (e.startTime) sub.push(`${hhmm(e.startTime)}–${hhmm(e.endTime)}`);
     if (e.purpose) sub.push(e.purpose);
     sub.push(`город ${kmT(e.cityKm)}, трасса ${kmT(e.hwKm)}`);
@@ -1082,7 +1092,7 @@ async function unmountTire(t) {
 function backupData() {
   return { app: 'car-app', format: 1, appVersion: APP_VERSION, appBuild: APP_BUILD, exportedAt: new Date().toISOString(),
     cars: S.cars, entries: S.entries, reminders: S.reminders, docs: S.docs, tires: S.tires,
-    settings: { currency: S.settings.currency, theme: S.settings.theme, customCats: S.settings.customCats, distUnit: S.settings.distUnit, volUnit: S.settings.volUnit, tiresEnabled: S.settings.tiresEnabled } };
+    settings: { currency: S.settings.currency, theme: S.settings.theme, customCats: S.settings.customCats, tripTypes: S.settings.tripTypes || [], distUnit: S.settings.distUnit, volUnit: S.settings.volUnit, tiresEnabled: S.settings.tiresEnabled } };
 }
 
 async function exportJSON() {
@@ -1119,7 +1129,7 @@ function exportCSV() {
   const rows = [...S.entries].sort((a, b) => a.date < b.date ? -1 : 1).map(e => [carName(e.carId), fmtDate(e.date), TYPES[e.type].name, entryCat(e), e.odo != null ? rnd(U.d(e.odo), 0) : null,
     e.type === 'charge' ? e.kwh : e.liters != null ? rnd(U.v(e.liters), 2) : null, e.type === 'charge' ? 'кВт·ч' : e.type === 'fuel' ? U.vl() : '',
     e.type === 'charge' ? e.price : e.price != null ? rnd(U.pv(e.price), 3) : null, e.amount,
-    e.station || e.place || '', [e.problem, e.works, e.purpose, e.type === 'trip' ? `${e.tag === 'work' ? 'по работе, ' : ''}город ${rnd(U.d(e.cityKm || 0), 0)}, трасса ${rnd(U.d(e.hwKm || 0), 0)} ${U.dl()}` : ''].filter(Boolean).join(': '), e.note].map(v => typeof v === 'number' ? String(v).replace('.', ',') : v).map(q).join(';'));
+    e.station || e.place || '', [e.problem, e.works, e.purpose, e.type === 'trip' ? `${e.tag && e.tag !== 'personal' ? tripType(e.tag).name.toLowerCase() + ', ' : ''}город ${rnd(U.d(e.cityKm || 0), 0)}, трасса ${rnd(U.d(e.hwKm || 0), 0)} ${U.dl()}` : ''].filter(Boolean).join(': '), e.note].map(v => typeof v === 'number' ? String(v).replace('.', ',') : v).map(q).join(';'));
   const csv = '\ufeff' + [cols.join(';'), ...rows].join('\r\n');
   shareOrDownload(new Blob([csv], { type: 'text/csv' }), `avto-rashody-${today()}.csv`);
 }
@@ -1241,6 +1251,9 @@ async function importApply(replace) {
       for (const k of ['distUnit', 'volUnit', 'tiresEnabled']) if (data.settings[k] != null) S.settings[k] = data.settings[k];
     }
     S.settings.customCats = [...new Set([...(S.settings.customCats || []), ...(data.settings.customCats || [])])];
+    const tts = [...(S.settings.tripTypes || [])];
+    for (const t of data.settings.tripTypes || []) if (t && t.id && !tts.find(x => x.id === t.id)) tts.push(t);
+    S.settings.tripTypes = tts;
   }
   if (!S.cars.find(c => c.id === S.settings.carId)) S.settings.carId = (S.cars.find(c => !c.sold) || S.cars[0] || {}).id || null;
   await saveSettings();
@@ -1264,6 +1277,7 @@ function settingsForm() {
     ${Native.is ? '' : `<label class="check"><input type="checkbox" name="notifications" ${S.settings.notifications ? 'checked' : ''}> Уведомления на телефоне</label>
     <div class="hint">Телефон сам проверяет сроки примерно раз в день и присылает уведомление: о ТО, документах и других напоминаниях. Работает, если приложение установлено на главный экран.</div>
     ${S.settings.notifications ? '<button type="button" class="btn secondary small" data-act="test-notify">Прислать проверочное уведомление</button><div style="height:10px"></div>' : ''}`}
+    <button type="button" class="btn secondary block" data-act="trip-types">🏷️ Типы поездок</button>
     ${field('customCats', 'Свои категории расходов (через запятую)', S.settings.customCats.join(', '), { placeholder: 'Например: Детское кресло, Видеорегистратор' })}
   `, {
     onSubmit: async d => {
@@ -1445,9 +1459,9 @@ function viewStats() {
     html += `<h2>Поездки</h2><div class="card"><div class="row"><span class="grow">Поездок: <b>${trips.length}</b></span><span>всего <b>${km(tot)}</b></span></div>
       <div class="split"><i style="width:${pc}%"></i><i style="width:${100 - pc}%;background:#94a3b8"></i></div>
       <div class="row muted"><span class="grow">🏙️ Город: ${km(city)} (${pc}%)</span><span>🛣️ Трасса: ${km(tot - city)} (${100 - pc}%)</span></div>
-      ${(() => { const w = trips.filter(e => e.tag === 'work'), wk = w.reduce((a, e) => a + (e.distance || 0), 0);
-        return `<div class="row" style="margin-top:8px"><span class="grow">💼 Работа: <b>${kmT(wk)}</b></span><span>🏠 Личные: <b>${kmT(tot - wk)}</b></span></div>`; })()}
-      <button class="btn secondary block" data-act="work-report" style="margin-top:10px">💼 Отчёт по работе за месяц</button></div>`;
+      <div style="margin-top:8px">${tripTypes().map(tt => { const ts = trips.filter(e => tripType(e.tag).id === tt.id); const k = ts.reduce((a, e) => a + (e.distance || 0), 0);
+        return ts.length ? `<div class="row"><span class="grow">${h(tt.icon)} ${h(tt.name)} <span class="muted">(${ts.length})</span></span><b>${kmT(k)}</b></div>` : ''; }).join('')}</div>
+      <button class="btn secondary block" data-act="work-report" style="margin-top:10px">📋 Отчёт по типу поездок за месяц</button></div>`;
   }
   // Графики за последние 12 месяцев: пробег (город/трасса) и средний расход
   const mkeys = Calc.monthly([], 12, t).map(m => m.key);
@@ -1504,23 +1518,84 @@ function viewStats() {
   return html;
 }
 
+// ---------- Свои типы поездок ----------
+// Enter в названии нового типа внутри поездки добавляет тип, а не сохраняет поездку
+document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.id === 'ttName') { ev.preventDefault(); inlineTripType(); } });
+function tripTypesSheet() {
+  const own = S.settings.tripTypes || [];
+  openSheet(`<h3>🏷️ Типы поездок</h3>
+    <p class="muted">Тип выбирается в каждой поездке. По типу можно смотреть статистику и отчёт за месяц.</p>
+    ${TRIP_BASE.map(t => `<div class="list-item"><span class="ico">${t.icon}</span><span class="grow t">${h(t.name)}<div class="muted" style="font-size:12px">встроенный</div></span></div>`).join('')}
+    ${own.map(t => `<button class="list-item" data-act="tt-edit" data-id="${h(t.id)}"><span class="ico">${h(t.icon)}</span><span class="grow t">${h(t.name)}</span><span class="muted">✏️</span></button>`).join('')}
+    <button class="btn block" data-act="tt-edit">＋ Добавить тип</button>
+    <button class="btn secondary block" data-act="settings">Назад</button>`);
+}
+function tripTypeForm(id) {
+  const t = (S.settings.tripTypes || []).find(x => x.id === id);
+  const used = t ? S.entries.filter(e => e.type === 'trip' && e.tag === t.id).length : 0;
+  openSheet(`<h3>${t ? 'Изменить тип' : 'Новый тип поездки'}</h3>
+    <form id="ttf">${field('name', 'Название', t ? t.name : '', { required: true, placeholder: 'Например: Магазин, Дача, Врач' })}
+    <div class="f"><span>Значок</span>${iconGrid(t ? t.icon : TRIP_ICONS[2])}</div>
+    <button class="btn block" type="submit">Сохранить</button></form>
+    ${t ? `<button class="btn danger block" data-act="tt-del" data-id="${h(t.id)}">Удалить тип</button>${used ? `<div class="hint">Поездок с этим типом: ${used}. После удаления они станут «Личными».</div>` : ''}` : ''}
+    <button class="btn secondary block" data-act="trip-types">Назад</button>`, root => {
+    root.querySelector('#ttf').addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const d = Object.fromEntries(new FormData(ev.target));
+      const name = String(d.name || '').trim().slice(0, 30);
+      if (!name) return toast('Введите название');
+      if (tripTypes().some(x => x.id !== id && x.name.toLowerCase() === name.toLowerCase())) return toast('Такой тип уже есть');
+      addTripType(name, d.icon || '📍', id);
+      await saveSettings(); tripTypesSheet(); toast('Сохранено');
+    });
+  });
+}
+function addTripType(name, icon, id) {
+  const list = [...(S.settings.tripTypes || [])];
+  if (id) { const i = list.findIndex(x => x.id === id); if (i >= 0) list[i] = { ...list[i], name, icon }; }
+  else { id = 't' + uid(); list.push({ id, name, icon }); }
+  S.settings.tripTypes = list;
+  return id;
+}
+async function delTripType(id, btn) {
+  const t = (S.settings.tripTypes || []).find(x => x.id === id); if (!t) return;
+  if (btn && !btn.dataset.sure) { btn.dataset.sure = '1'; btn.textContent = 'Точно удалить? Нажмите ещё раз'; return; }
+  for (const e of S.entries.filter(e => e.type === 'trip' && e.tag === id)) await save('entries', { ...e, tag: 'personal' });
+  S.settings.tripTypes = S.settings.tripTypes.filter(x => x.id !== id);
+  await saveSettings(); tripTypesSheet(); render(); toast('Тип удалён');
+}
+async function inlineTripType() {
+  const name = ($('#ttName').value || '').trim().slice(0, 30);
+  if (!name) return toast('Введите название');
+  const ex = tripTypes().find(x => x.name.toLowerCase() === name.toLowerCase());
+  const icon = ($('#ttInline input[name=ttIcon]:checked') || {}).value || '📍';
+  const id = ex ? ex.id : addTripType(name, icon);
+  if (!ex) { await saveSettings(); $('#tagChips [data-act=tt-inline]').insertAdjacentHTML('beforebegin', tripChip({ id, name, icon }, false)); }
+  const r = $(`#tagChips input[value="${id}"]`); if (r) r.checked = true;
+  $('#ttInline').classList.add('hidden'); $('#ttName').value = '';
+  toast(ex ? 'Такой тип уже есть, выбран он' : `Добавлен тип «${name}»`);
+}
+
 // Отчёт: поездки по работе за выбранный месяц (для компенсации от работодателя)
-function workReport(month) {
+function workReport(month, tag) {
   month = month || today().slice(0, 7);
-  const trips = carEntries().filter(e => e.type === 'trip' && e.tag === 'work' && (e.date || '').startsWith(month))
+  const tt = tripType(tag || (S.workReport && S.workReport.tag) || 'work');
+  const trips = carEntries().filter(e => e.type === 'trip' && tripType(e.tag).id === tt.id && (e.date || '').startsWith(month))
     .sort((a, b) => (a.date + (a.startTime || '')).localeCompare(b.date + (b.startTime || '')));
   const tot = trips.reduce((a, e) => a + (e.distance || 0), 0);
   const route = e => [e.startAddr, e.endAddr].filter(Boolean).join(' → ');
-  openSheet(`<h3>💼 Поездки по работе</h3>
+  openSheet(`<h3>${h(tt.icon)} Поездки: ${h(tt.name.toLowerCase())}</h3>
+    <label class="f"><span>Тип поездок</span><select id="wrTag">${tripTypes().map(t => `<option value="${h(t.id)}" ${t.id === tt.id ? 'selected' : ''}>${h(t.icon)} ${h(t.name)}</option>`).join('')}</select></label>
     <label class="f"><span>Месяц</span><input type="month" id="wrMonth" value="${month}"></label>
     <div class="card"><div class="row"><span class="grow">${h(monthName(month))}</span><b>${kmT(tot)}</b></div><div class="muted">Поездок: ${trips.length}</div></div>
     ${trips.length ? trips.map(e => `<div class="list-item" style="display:block"><div class="row"><span class="grow t">${fmtDate(e.date)}${e.startTime ? ` · ${hhmm(e.startTime)}–${hhmm(e.endTime)}` : ''}</span><b>${kmT(e.distance)}</b></div>
       <div class="s" style="white-space:normal">${h([route(e), e.purpose].filter(Boolean).join(' · ') || '—')}</div></div>`).join('')
-      : '<div class="muted" style="margin:10px 0">В этом месяце нет поездок с отметкой «По работе».</div>'}
+      : `<div class="muted" style="margin:10px 0">В этом месяце нет поездок с типом «${h(tt.name)}».</div>`}
     ${trips.length ? '<button class="btn block" data-act="work-report-csv">📊 Таблица для Excel</button>' : ''}
     <button class="btn secondary block" data-act="close">Закрыть</button>`, root => {
-    root.querySelector('#wrMonth').addEventListener('change', ev => { if (ev.target.value) workReport(ev.target.value); });
-    S.workReport = { month, trips, tot };
+    root.querySelector('#wrMonth').addEventListener('change', ev => { if (ev.target.value) workReport(ev.target.value, tt.id); });
+    root.querySelector('#wrTag').addEventListener('change', ev => workReport(month, ev.target.value));
+    S.workReport = { month, trips, tot, tag: tt.id };
   });
 }
 function workReportCSV() {
@@ -1531,8 +1606,9 @@ function workReportCSV() {
     n(e.startOdo), n(e.odo), n(e.distance)].map(q).join(';'));
   const head = ['Дата', 'Начало', 'Конец', 'Откуда', 'Куда', 'Цель', `Одометр в начале, ${U.dl()}`, `Одометр в конце, ${U.dl()}`, `Расстояние, ${U.dl()}`].join(';');
   const total = ['Итого', '', '', '', '', '', '', '', n(r.tot)].join(';');
-  const csv = '\ufeff' + [`${car().name}: поездки по работе, ${monthName(r.month)}`, head, ...rows, total].join('\r\n');
-  shareOrDownload(new Blob([csv], { type: 'text/csv' }), `rabota-poezdki-${r.month}.csv`);
+  const tn = tripType(r.tag).name.toLowerCase();
+  const csv = '\ufeff' + [`${car().name}: поездки (${tn}), ${monthName(r.month)}`, head, ...rows, total].join('\r\n');
+  shareOrDownload(new Blob([csv], { type: 'text/csv' }), `poezdki-${r.tag}-${r.month}.csv`);
 }
 
 function viewMore() {
@@ -1631,6 +1707,11 @@ document.addEventListener('click', async ev => {
     case 'export': return exportJSON();
     case 'csv': return exportCSV();
     case 'work-report': return workReport();
+    case 'trip-types': return tripTypesSheet();
+    case 'tt-edit': return tripTypeForm(id);
+    case 'tt-del': return delTripType(id, el);
+    case 'tt-inline': $('#ttInline').classList.toggle('hidden'); if (!$('#ttInline').classList.contains('hidden')) $('#ttName').focus(); return;
+    case 'tt-inline-add': return inlineTripType();
     case 'work-report-csv': return workReportCSV();
     case 'import': { const f = $('#importFile'); f.value = ''; return f.click(); }
     case 'import-replace': return importApply(true);
