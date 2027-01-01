@@ -2,7 +2,7 @@
 'use strict';
 
 // Номер сборки: увеличивается на 1 при каждом изменении приложения.
-const APP_BUILD = 31;
+const APP_BUILD = 32;
 const APP_VERSION = `Build ${APP_BUILD}`;
 
 // ---------- Справочники ----------
@@ -1428,15 +1428,28 @@ function viewReminders() {
   return html;
 }
 
+// Период статистики: 'month' | 'year' | 'all' | 'ГГГГ' (прошлый год) | 'ГГГГ-ММ' (месяц).
+// Годы и месяцы предлагаются только те, в которых у машины есть записи.
 function viewStats() {
   const c = car(); if (!c) return viewWelcome();
-  const p = S.statsPeriod, t = today();
-  const from = p === 'month' ? t.slice(0, 7) + '-01' : p === 'year' ? t.slice(0, 4) + '-01-01' : null;
+  const t = today(), thisYear = t.slice(0, 4);
   const all = carEntries();
-  const es = all.filter(e => Calc.inPeriod(e, from, null));
+  const recMonths = [...new Set(all.map(e => (e.date || '').slice(0, 7)).filter(Boolean))].sort();
+  const years = [...new Set(recMonths.map(m => m.slice(0, 4)))].filter(y => y !== thisYear).reverse();
+  let p = S.statsPeriod;
+  // Записей за выбранный период больше нет (удалены или выбрана другая машина)
+  if (/^\d/.test(p) && !recMonths.some(m => m.startsWith(p))) p = S.statsPeriod = 'year';
+  const picked = /^\d/.test(p); // выбран конкретный год или месяц
+  const selYear = picked ? p.slice(0, 4) : p === 'year' ? thisYear : null;
+  const from = p === 'month' ? t.slice(0, 7) + '-01' : p === 'year' ? thisYear + '-01-01' : picked ? (p + '-01-01').slice(0, 10) : null;
+  const to = picked ? (p.length === 4 ? p + '-12-31' : p + '-31') : null;
+  // Графики по месяцам: для другого года — его январь–декабрь, иначе последние 12 месяцев
+  const otherYear = selYear && selYear !== thisYear;
+  const chartEnd = otherYear ? selYear + '-12-01' : t;
+  const es = all.filter(e => Calc.inPeriod(e, from, to));
   const total = Calc.sum(es);
   const cats = Calc.byCategory(es, entryCat);
-  const months = Calc.monthly(all, 12, t);
+  const months = Calc.monthly(all, 12, chartEnd);
   const maxM = Math.max(1, ...months.map(m => m.total));
   const fuel = es.filter(e => e.type === 'fuel');
   const liters = fuel.reduce((s, e) => s + (e.liters || 0), 0);
@@ -1445,9 +1458,12 @@ function viewStats() {
   const kwh = charges.reduce((s, e) => s + (e.kwh || 0), 0);
   const cs = consumptions(all);
   const cpk = Calc.costPerKm(es, c);
-  const chips = [['month', 'Этот месяц'], ['year', 'Этот год'], ['all', 'Всё время']]
-    .map(([k, n]) => `<button class="chip ${p === k ? 'on' : ''}" data-act="stats-period" data-p="${k}">${n}</button>`).join('');
-  let html = `<div class="chips">${chips}</div>
+  const chip = (k, n, on) => `<button class="chip ${on ? 'on' : ''}" data-act="stats-period" data-p="${k}">${n}</button>`;
+  const chips = chip('month', 'Этот месяц', p === 'month') + chip('year', 'Этот год', selYear === thisYear) + chip('all', 'Всё время', p === 'all')
+    + years.map(y => chip(y, y, selYear === y)).join('');
+  const yearMonths = selYear ? recMonths.filter(m => m.startsWith(selYear)) : [];
+  const monthChips = yearMonths.length ? `<div class="chips sub" aria-label="Месяцы ${selYear} года">${chip(otherYear ? selYear : 'year', 'Весь год', p === 'year' || p === selYear)}${yearMonths.map(m => chip(m, h(shortMonth(m)), p === m)).join('')}</div>` : '';
+  let html = `<div class="chips">${chips}</div>${monthChips}
     <div class="grid2">
       <div class="kpi"><div class="l">Всего потрачено</div><div class="v">${money(total)}</div></div>
       <div class="kpi"><div class="l">Цена 1 ${U.dl()}</div><div class="v">${costDist(cpk)}</div></div>`;
@@ -1469,8 +1485,8 @@ function viewStats() {
         return ts.length ? `<div class="row"><span class="grow">${h(tt.icon)} ${h(tt.name)} <span class="muted">(${ts.length})</span></span><b>${kmT(k)}</b></div>` : ''; }).join('')}</div>
       <button class="btn secondary block" data-act="work-report" style="margin-top:10px">📋 Отчёт по типу поездок за месяц</button></div>`;
   }
-  // Графики за последние 12 месяцев: пробег (город/трасса) и средний расход
-  const mkeys = Calc.monthly([], 12, t).map(m => m.key);
+  // Графики за 12 месяцев: пробег (город/трасса) и средний расход
+  const mkeys = Calc.monthly([], 12, chartEnd).map(m => m.key);
   const allTrips = all.filter(e => e.type === 'trip');
   if (allTrips.length) {
     const mk = mkeys.map(k => { const ts = allTrips.filter(e => (e.date || '').startsWith(k));
@@ -1496,16 +1512,16 @@ function viewStats() {
     <div class="bar"><i style="width:${(v / cats[0][1] * 100).toFixed(1)}%"></i></div></div>`).join('') : '<span class="muted">Нет расходов за этот период</span>'}</div>`;
   html += `<h2>Расходы по месяцам</h2><div class="card"><div class="bars">${months.map(m => `<div class="b" title="${h(monthName(m.key))}: ${h(money(m.total))}">
     <i style="height:${(m.total / maxM * 100).toFixed(1)}%"></i><small>${h(shortMonth(m.key))}</small></div>`).join('')}</div>
-    <div class="muted" style="margin-top:6px">Последние 12 месяцев, максимум ${money(maxM === 1 ? 0 : maxM)}</div></div>`;
+    <div class="muted" style="margin-top:6px">${otherYear ? `${selYear} год` : 'Последние 12 месяцев'}, максимум ${money(maxM === 1 ? 0 : maxM)}</div></div>`;
   for (const x of cs) {
     const metric = x.electric || (!U.mi() && !U.gal());
     const val = v => x.electric ? (U.mi() ? v * MI : v) : metric ? v : U.d(100) / U.v(v);
     const unit = x.electric ? `кВт·ч/100 ${U.dl()}` : metric ? 'л/100 км' : `${U.dl()}/${U.vl()}`;
-    const fills = [...x.perFill.entries()].map(([id, v]) => ({ e: all.find(y => y.id === id), v: val(v) })).filter(f => f.e).sort((a, b) => a.e.date.localeCompare(b.e.date)).slice(-12);
+    const fills = [...x.perFill.entries()].map(([id, v]) => ({ e: all.find(y => y.id === id), v: val(v) })).filter(f => f.e && (!picked || Calc.inPeriod(f.e, from, to))).sort((a, b) => a.e.date.localeCompare(b.e.date)).slice(-12);
     if (!fills.length) continue;
     const maxF = Math.max(...fills.map(f => f.v)) * 1.15;
     html += `<h2>Расход: ${h(x.label.toLowerCase())}, ${unit}</h2><div class="card"><div class="bars">${fills.map(f => `<div class="b"><i style="height:${(f.v / maxF * 100).toFixed(1)}%"></i><small>${fmtNum(f.v, 1)}</small></div>`).join('')}</div>
-      <div class="muted" style="margin-top:6px">Средний: ${consText(x)}. Считается между ${x.electric ? 'зарядками до 100%' : 'заправками до полного бака'}.</div></div>`;
+      <div class="muted" style="margin-top:6px">Средний${picked ? ' за всё время' : ''}: ${consText(x)}. Считается между ${x.electric ? 'зарядками до 100%' : 'заправками до полного бака'}.</div></div>`;
   }
   if (p === 'all' && c.purchasePrice) {
     const own = total + c.purchasePrice - (c.sold && c.soldPrice ? c.soldPrice : 0);
@@ -1514,12 +1530,12 @@ function viewStats() {
   if (S.cars.length > 1) {
     const rows = S.cars.map(cc => {
       const ce = S.entries.filter(e => e.carId === cc.id);
-      const pe = ce.filter(e => Calc.inPeriod(e, from, null));
+      const pe = ce.filter(e => Calc.inPeriod(e, from, to));
       const ccs = consumptions(ce, cc);
       return `<tr class="${cc.id === c.id ? 'cur' : ''}"><td>${h(cc.name)}</td><td>${money(Calc.sum(pe))}</td><td>${costDist(Calc.costPerKm(pe, cc))}</td><td>${ccs.length ? consText(ccs[0]) : '—'}</td></tr>`;
     }).join('');
     html += `<h2>Сравнение машин</h2><div class="card" style="overflow-x:auto"><table class="cmp"><tr><th>Машина</th><th>Потрачено</th><th>1 ${U.dl()}</th><th>Расход</th></tr>${rows}</table>
-      <div class="muted" style="margin-top:6px">За выбранный период вверху.</div></div>`;
+      <div class="muted" style="margin-top:6px">За выбранный период вверху, расход — за всё время.</div></div>`;
   }
   return html;
 }
@@ -1712,7 +1728,7 @@ document.addEventListener('click', async ev => {
     case 'stats-period': S.statsPeriod = el.dataset.p; return render();
     case 'export': return exportJSON();
     case 'csv': return exportCSV();
-    case 'work-report': return workReport();
+    case 'work-report': return workReport(/^\d{4}-\d\d$/.test(S.statsPeriod) ? S.statsPeriod : undefined);
     case 'trip-types': return tripTypesSheet();
     case 'tt-edit': return tripTypeForm(id);
     case 'tt-del': return delTripType(id, el);
